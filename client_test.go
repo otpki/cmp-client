@@ -43,7 +43,15 @@ func testIdentity(t *testing.T) (*x509.Certificate, *ecdsa.PrivateKey) {
 
 func responseFor(t *testing.T, request *cmp.PKIMessage, body cmp.PKIBody) *cmp.PKIMessage {
 	t.Helper()
-	return &cmp.PKIMessage{Header: cmp.PKIHeader{Pvno: request.Header.Pvno, Sender: request.Header.Recipient, Recipient: request.Header.Sender, TransactionID: cloneBytes(request.Header.TransactionID), RecipNonce: cloneBytes(request.Header.SenderNonce), SenderNonce: bytes.Repeat([]byte{7}, 16)}, Body: body}
+	response := &cmp.PKIMessage{Header: cmp.PKIHeader{Pvno: request.Header.Pvno, Sender: request.Header.Recipient, Recipient: request.Header.Sender, TransactionID: cloneBytes(request.Header.TransactionID), RecipNonce: cloneBytes(request.Header.SenderNonce), SenderNonce: bytes.Repeat([]byte{7}, 16)}, Body: body}
+	implicit, err := cmp.ImplicitConfirmation(request.Header)
+	require.NoError(t, err)
+	if implicit {
+		response.Header.GeneralInfo = append(response.Header.GeneralInfo, cmp.InfoTypeAndValue{
+			InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},
+		})
+	}
+	return response
 }
 
 func requestForTest(t *testing.T) *cmp.PKIMessage {

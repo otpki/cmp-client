@@ -16,6 +16,7 @@ OTPKI server, generated server APIs, Docker, or private repository credentials.
 | KUR | Certificate signature | New-key CRMF signature POP; one or more requests |
 | P10CR | Certificate signature | Validated PKCS#10 signature |
 | Polling | Same protection as enrollment | Verified responses, transaction and nonce continuity, bounded retries/waits |
+| Confirmation | Same protection as enrollment | Negotiated implicit confirmation or automatic certConf/pkiConf |
 | Custom messages | Legacy PBM, PBMAC1, or signature | `Exchange` accepts the shared CMP wire model |
 | Malformed/security tests | Caller-controlled DER | `SendRaw` performs only bounded HTTP transport |
 
@@ -28,10 +29,15 @@ secret, or requires signature responses when a server certificate is pinned.
 Legacy SHA-1 PBM is not enabled. Set `IRRequest.UsePBMAC1` or
 `Protection.UsePBMAC1` for PBMAC1; legacy PBM remains the default.
 
-Automatic certificate confirmation, a high-level revocation API, and
-server-generated keys remain follow-up work. `Exchange` can carry caller-built
-confirmation, revocation, and general messages. Enrollment returns the final
-message/raw bytes and per-request results so callers can continue a transaction.
+Enrollment requests implicit confirmation by default. If the server requires
+explicit confirmation, the client hashes the issued certificates and verifies
+the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmation`
+or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
+deadlines are honored. PKCS#10 responses must use request ID `-1`.
+
+A high-level revocation API and server-generated keys remain follow-up work.
+`BuildCertConfMessage` and `Exchange` support caller-controlled acceptance or
+rejection. Enrollment returns the issuance message/raw bytes and per-request results.
 Persist issued private keys yourself; the CLI never generates or stores them.
 
 ## Go API
@@ -107,6 +113,7 @@ cmp-client ir --url https://pki.example/cmp/enroll \
 
 For a local server with an untrusted TLS certificate, append `--insecure`.
 For PBMAC1 enrollment, append `--pbmac1`.
+To require explicit certificate confirmation, append `--explicit-confirm`.
 For an environment-provided secret, use `--secret-env CMP_SECRET` instead of
 `--secret-file`. Secrets are never passed as literal CLI arguments or printed.
 

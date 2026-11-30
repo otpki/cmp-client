@@ -20,6 +20,7 @@ import (
 	cmpclient "github.com/otpki/cmp-client"
 	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/cmp"
+	"github.com/otpki/otpki-pkg/oids"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,7 +44,14 @@ func TestCLIInsecureStillRequiresCMPProtection(t *testing.T) {
 			require.NoError(t, err)
 			req, _, _, err := cmp.DecodePKIMessage(raw)
 			require.NoError(t, err)
+			implicit, err := cmp.ImplicitConfirmation(req.Header)
+			require.NoError(t, err)
 			resp := &cmp.PKIMessage{Header: cmp.PKIHeader{Pvno: 2, Sender: req.Header.Recipient, Recipient: req.Header.Sender, TransactionID: req.Header.TransactionID, RecipNonce: req.Header.SenderNonce, SenderNonce: bytes.Repeat([]byte{4}, 16)}, Body: cmp.PKIBody{Type: cmp.BodyTypeIP, Value: cmp.CertRepMessage{Responses: []cmp.CertResponse{{CertReqID: 0, Status: cmp.PKIStatusInfo{Status: cmp.PKIStatusAccepted}, CertifiedKeyPair: cmp.CertifiedKeyPair{CertOrEncCert: asn1.RawValue{Class: 2, Tag: 0, IsCompound: true, Bytes: certDER}}}}}}}
+			if implicit {
+				resp.Header.GeneralInfo = append(resp.Header.GeneralInfo, cmp.InfoTypeAndValue{
+					InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},
+				})
+			}
 			switch mode {
 			case "PBMAC1":
 				alg, _, err := req.Header.ParsedProtectionAlg()

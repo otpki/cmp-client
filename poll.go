@@ -2,6 +2,8 @@ package cmpclient
 
 import (
 	"context"
+	"encoding/asn1"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +12,7 @@ import (
 	"github.com/otpki/iogo/crypto/x509"
 
 	cmp "github.com/otpki/otpki-pkg/cmp"
+	"github.com/otpki/otpki-pkg/oids"
 )
 
 type enrollmentResult struct {
@@ -44,6 +47,11 @@ func (c *Client) exchangeEnrollment(
 	if protect == nil {
 		return nil, fmt.Errorf("%s: missing message protector", op)
 	}
+	if !c.ExplicitConfirmation {
+		msg.Header.GeneralInfo = append(msg.Header.GeneralInfo, cmp.InfoTypeAndValue{
+			InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},
+		})
+	}
 
 	rawResp, err := c.sendProtectedMessage(ctx, hc, url, msg, protect)
 	if err != nil {
@@ -67,7 +75,7 @@ func (c *Client) exchangeEnrollment(
 		} else if len(result.PendingCertReqIDs) > 0 {
 			id = result.PendingCertReqIDs[0]
 		}
-		if id != 0 && id != -1 {
+		if id != cmp.PKCS10CertReqID {
 			return nil, fmt.Errorf("unexpected PKCS#10 request ID %d", id)
 		}
 		pendingIDs = map[int]bool{id: true}
@@ -75,7 +83,18 @@ func (c *Client) exchangeEnrollment(
 	if err := checkResultIDs(result, pendingIDs); err != nil {
 		return nil, err
 	}
-	for attempt := 0; result.Pending; attempt++ {
+	for attempt := 0; ; attempt++ {
+		if err := checkIssuedKeys(msg, result); err != nil {
+			_, confirmationErr := c.confirmEnrollment(ctx, hc, url, rnd, msg, result, secret, protect, true)
+			return nil, errors.Join(err, confirmationErr)
+		}
+		previous, err := c.confirmEnrollment(ctx, hc, url, rnd, msg, result, secret, protect, false)
+		if err != nil {
+			return nil, err
+		}
+		if !result.Pending {
+			break
+		}
 		limit := c.MaxPolls
 		if limit <= 0 {
 			limit = 100
@@ -91,7 +110,7 @@ func (c *Client) exchangeEnrollment(
 			return nil, fmt.Errorf("%s pending poll wait: %w", op, err)
 		}
 
-		pollMsg, err := buildPollReqMessage(msg.Header, result.Message, result.PendingCertReqIDs, rnd)
+		pollMsg, err := buildPollReqMessage(msg.Header, previous, result.PendingCertReqIDs, rnd)
 		if err != nil {
 			return nil, err
 		}
@@ -123,9 +142,6 @@ func (c *Client) exchangeEnrollment(
 
 	if len(aggregate.Responses) != len(pendingIDs) {
 		return nil, fmt.Errorf("CMP response omitted certificate requests")
-	}
-	if err := checkIssuedKeys(msg, aggregate); err != nil {
-		return nil, err
 	}
 	return aggregate, nil
 }
@@ -159,7 +175,7 @@ func buildPollReqMessage(
 	certReqIDs []int,
 	rnd io.Reader,
 ) (*cmp.PKIMessage, error) {
-	nonce, err := randomBytes(nil, rnd)
+	header, err := continuationHeader(base, prevResp, rnd)
 	if err != nil {
 		return nil, err
 	}
@@ -168,27 +184,23 @@ func buildPollReqMessage(
 		content = append(content, cmp.PollReq{CertReqID: certReqID})
 	}
 
-	msg := &cmp.PKIMessage{
-		Header: cmp.PKIHeader{
-			Pvno:          base.Pvno,
-			Sender:        base.Sender,
-			Recipient:     base.Recipient,
-			SenderKID:     cloneBytes(base.SenderKID),
-			RecipKID:      cloneBytes(base.RecipKID),
-			TransactionID: cloneBytes(base.TransactionID),
-			SenderNonce:   nonce,
-		},
-		Body: cmp.PKIBody{
-			Type:  cmp.BodyTypePollReq,
-			Value: content,
-		},
-	}
+	return &cmp.PKIMessage{Header: header, Body: cmp.PKIBody{Type: cmp.BodyTypePollReq, Value: content}}, nil
+}
 
-	if prevResp != nil {
-		msg.Header.RecipNonce = cloneBytes(prevResp.Header.SenderNonce)
+func continuationHeader(base cmp.PKIHeader, previous *cmp.PKIMessage, random io.Reader) (cmp.PKIHeader, error) {
+	nonce, err := randomBytes(nil, random)
+	if err != nil {
+		return cmp.PKIHeader{}, err
 	}
-
-	return msg, nil
+	header := cmp.PKIHeader{
+		Pvno: base.Pvno, Sender: base.Sender, Recipient: base.Recipient,
+		SenderKID: cloneBytes(base.SenderKID), RecipKID: cloneBytes(base.RecipKID),
+		TransactionID: cloneBytes(base.TransactionID), SenderNonce: nonce,
+	}
+	if previous != nil {
+		header.RecipNonce = cloneBytes(previous.Header.SenderNonce)
+	}
+	return header, nil
 }
 
 func waitForNextPoll(ctx context.Context, delay time.Duration) error {

@@ -28,6 +28,9 @@ type Client struct {
 	MaxPollWait time.Duration
 	// MaxResponseBytes defaults to 4 MiB, for raw and verified exchanges alike.
 	MaxResponseBytes int64
+	// ExplicitConfirmation requests the certConf/pkiConf exchange even when the
+	// server allows implicit confirmation. Otherwise implicit confirmation is requested.
+	ExplicitConfirmation bool
 }
 
 // Option configures a new client.

@@ -50,6 +50,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	serverCertPath := flags.String("server-cert", "", "PEM certificate pin for CMP response signatures")
 	csrPath := flags.String("csr", "", "PEM or DER PKCS#10 request (P10CR)")
 	usePBMAC1 := flags.Bool("pbmac1", false, "use PBMAC1 (PBKDF2/HMAC-SHA-256) for IR")
+	explicitConfirm := flags.Bool("explicit-confirm", false, "require the explicit certificate confirmation exchange")
 	secretFile := flags.String("secret-file", "", "file containing exact shared secret bytes (IR)")
 	secretEnv := flags.String("secret-env", "", "environment variable containing the shared secret (IR)")
 	senderKID := flags.String("sender-kid", "", "bootstrap identity / senderKID")
@@ -78,6 +79,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
 	client := cmpclient.New()
+	client.ExplicitConfirmation = *explicitConfirm
 	client.InsecureSkipTLSVerify = *insecure
 	var err error
 	var serverCert *x509.Certificate
