@@ -87,13 +87,46 @@ func TestCLIInsecureStillRequiresCMPProtection(t *testing.T) {
 
 func TestCLIHelpAndInvalidArguments(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{"help"}, {"ir", "--help"}} {
+	for _, args := range [][]string{{"help"}, {"ir", "--help"}, {"revoke", "--help"}} {
 		var out bytes.Buffer
 		require.NoError(t, run(t.Context(), args, &out, &out))
 		require.NotEmpty(t, out.String())
 	}
-	for _, args := range [][]string{{"unknown"}, {"ir"}, {"ir", "--url", "https://example.invalid", "--timeout", "0s"}, {"ir", "--url", "https://example.invalid", "--secret-file", "one", "--secret-env", "TWO"}} {
+	for _, args := range [][]string{{"unknown"}, {"ir"}, {"revoke"}, {"ir", "--url", "https://example.invalid", "--timeout", "0s"}, {"ir", "--url", "https://example.invalid", "--secret-file", "one", "--secret-env", "TWO"}} {
 		var out bytes.Buffer
 		require.Error(t, run(t.Context(), args, &out, &out))
 	}
+}
+
+func TestCLIRevoke(t *testing.T) {
+	t.Parallel()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{SerialNumber: big.NewInt(42), Subject: pkix.Name{CommonName: "target"}, NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	certPath, secretPath := filepath.Join(dir, "cert.pem"), filepath.Join(dir, "secret")
+	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	require.NoError(t, os.WriteFile(secretPath, []byte("fixture-secret"), 0o600))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		request, _, _, err := cmp.DecodePKIMessage(raw)
+		require.NoError(t, err)
+		require.Equal(t, cmp.BodyTypeRR, request.Body.Type)
+		response := &cmp.PKIMessage{
+			Header: cmp.PKIHeader{Pvno: request.Header.Pvno, Sender: request.Header.Recipient, Recipient: request.Header.Sender, TransactionID: request.Header.TransactionID, RecipNonce: request.Header.SenderNonce, SenderNonce: bytes.Repeat([]byte{4}, 16)},
+			Body:   cmp.PKIBody{Type: cmp.BodyTypeRP, Value: cmp.RevRepContent{Status: []cmp.PKIStatusInfo{{Status: cmp.PKIStatusAccepted}}}},
+		}
+		require.NoError(t, cmpclient.ApplyPBMAC1Protection(response, []byte("fixture-secret"), nil))
+		wire, err := cmp.MarshalPKIMessage(response)
+		require.NoError(t, err)
+		w.Header().Set("Content-Type", "application/pkixcmp")
+		_, _ = w.Write(wire)
+	}))
+	defer server.Close()
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, run(t.Context(), []string{"revoke", "--url", server.URL, "--cert", certPath, "--secret-file", secretPath, "--sender-kid", "actor", "--pbmac1"}, &stdout, &stderr))
+	require.Equal(t, "42: accepted\n", stdout.String())
 }

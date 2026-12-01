@@ -32,10 +32,13 @@ func main() {
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[0] == "--help" || args[0] == "-h" {
-		_, err := fmt.Fprintln(stdout, "Usage: cmp-client <ir|cr|kur|p10cr> [options]\nRun cmp-client <command> --help for options.")
+		_, err := fmt.Fprintln(stdout, "Usage: cmp-client <ir|cr|kur|p10cr|revoke> [options]\nRun cmp-client <command> --help for options.")
 		return err
 	}
 	command := strings.ToLower(args[0])
+	if command == "revoke" {
+		return runRevoke(ctx, args[1:], stdout, stderr)
+	}
 	if command != "ir" && command != "cr" && command != "kur" && command != "p10cr" {
 		return fmt.Errorf("unknown command %q", args[0])
 	}

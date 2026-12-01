@@ -1,6 +1,6 @@
 # cmp-client
 
-A Go CMP client library and command-line tool for enrollment and protocol testing.
+A Go CMP client library and command-line tool for enrollment, revocation, and protocol testing.
 Licensed under Apache-2.0. Requires Go 1.27.4 or newer.
 
 The client uses the shared `cmp`, `crmf`, and `pkiutil` packages in
@@ -17,6 +17,7 @@ OTPKI server, generated server APIs, Docker, or private repository credentials.
 | P10CR | Certificate signature | Validated PKCS#10 signature |
 | Polling | Same protection as enrollment | Verified responses, transaction and nonce continuity, bounded retries/waits |
 | Confirmation | Same protection as enrollment | Negotiated implicit confirmation or automatic certConf/pkiConf |
+| RR | Legacy PBM, PBMAC1, or signature | One or more certificates; verified per-certificate results |
 | Custom messages | Legacy PBM, PBMAC1, or signature | `Exchange` accepts the shared CMP wire model |
 | Malformed/security tests | Caller-controlled DER | `SendRaw` performs only bounded HTTP transport |
 
@@ -35,9 +36,9 @@ the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmati
 or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
 deadlines are honored. PKCS#10 responses must use request ID `-1`.
 
-A high-level revocation API and server-generated keys remain follow-up work.
-`BuildCertConfMessage` and `Exchange` support caller-controlled acceptance or
-rejection. Enrollment returns the issuance message/raw bytes and per-request results.
+Server-generated keys remain follow-up work. `BuildCertConfMessage` and `Exchange`
+support caller-controlled acceptance or rejection. Enrollment returns the issuance
+message/raw bytes and per-request results.
 Persist issued private keys yourself; the CLI never generates or stores them.
 
 ## Go API
@@ -92,7 +93,26 @@ protection helpers and send raw DER for negative tests. `VerifyResponse` can
 verify a separately captured response against its original request. Authenticated
 protocol rejection errors are available through `errors.As` as `*ProtocolError`.
 
+`Revoke` takes a `RevokeRequest` with `Certificates` (certificate and numeric RFC 5280
+reason), `Sender`, `Recipient`, `SenderKID`, and `Protection`. It supports signature,
+PBM, and PBMAC1 protection. Inspect every entry in `RevokeResponse.Statuses`, in
+request order: a certificate rejection is a result rather than a transport error.
+`BuildRevokeMessage` exposes the unprotected request for protocol tests.
+
 ## CLI
+
+Revoke one or more certificates using a shared secret:
+
+```sh
+cmp-client revoke --url https://pki.example/cmp/alias \
+  --cert issued.pem --reason 1 --sender-kid ra-login --secret-file secret.txt
+```
+
+Repeat `--cert` for a batch and add `--pbmac1` for PBMAC1. For signature protection,
+use `--signer-cert`, `--signer-key`, and `--server-cert` instead of a secret.
+The command prints each certificate's result and exits unsuccessfully if any is
+rejected. Shared-secret files contain the exact secret bytes, including newlines.
+
 
 Build with `go build -o dist/cmp-client ./cmd/cmp-client` or run
 `go run ./cmd/cmp-client --help`. After a version is published:
