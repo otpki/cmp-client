@@ -343,3 +343,30 @@ func TestProtocolErrorRetainsStatus(t *testing.T) {
 	require.True(t, errors.As(err, &protocolErr))
 	require.Equal(t, 42, protocolErr.Code)
 }
+
+func TestCMPErrorBodiesAcrossHTTPStatuses(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{http.StatusOK, http.StatusAccepted, http.StatusBadRequest, http.StatusInternalServerError} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requestDER, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				request, _, _, err := cmp.DecodePKIMessage(requestDER)
+				require.NoError(t, err)
+				failure := asn1.BitString{Bytes: []byte{0, 0, 2}, BitLength: cmp.FailInfoUnsupportedVersion + 1}
+				response := responseFor(t, request, cmp.PKIBody{Type: cmp.BodyTypeError, Value: cmp.ErrorMsgContent{Status: cmp.PKIStatusInfo{Status: cmp.PKIStatusRejection, FailInfo: failure}}})
+				response.Header.Pvno = cmp.VersionCMP2021
+				require.NoError(t, ApplyPBMProtection(response, testSecret, rand.Reader))
+				w.Header().Set("Content-Type", "application/pkixcmp")
+				w.WriteHeader(status)
+				_, err = w.Write(mustMarshalClientPKIMessage(t, response))
+				require.NoError(t, err)
+			}))
+			defer server.Close()
+			response, err := New().Exchange(t.Context(), server.URL, requestForTest(t), Protection{SharedSecret: testSecret})
+			require.NoError(t, err)
+			require.Equal(t, cmp.BodyTypeError, response.Body.Type)
+		})
+	}
+}

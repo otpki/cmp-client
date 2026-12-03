@@ -21,11 +21,6 @@ func (c *Client) VerifyResponse(request *cmp.PKIMessage, raw []byte, secret []by
 	if c == nil || request == nil {
 		return nil, fmt.Errorf("missing client or request")
 	}
-	var top asn1.RawValue
-	rest, err := asn1.Unmarshal(raw, &top)
-	if err != nil || len(rest) != 0 || top.Class != asn1.ClassUniversal || top.Tag != asn1.TagSequence {
-		return nil, fmt.Errorf("CMP response must contain exactly one DER sequence")
-	}
 	response, _, _, err := cmp.DecodePKIMessage(raw)
 	if err != nil {
 		return nil, fmt.Errorf("decode CMP response: %w", err)
@@ -69,8 +64,7 @@ func (c *Client) VerifyResponse(request *cmp.PKIMessage, raw []byte, secret []by
 		switch {
 		case alg.Algorithm.Equal(oids.OidPasswordBasedMAC):
 			var parameters cmp.PBMParameter
-			rest, err = asn1.Unmarshal(alg.Parameters.FullBytes, &parameters)
-			if err != nil || len(rest) != 0 {
+			if rest, parseErr := asn1.Unmarshal(alg.Parameters.FullBytes, &parameters); parseErr != nil || len(rest) != 0 {
 				return nil, fmt.Errorf("invalid CMP response PBM parameters")
 			}
 			if len(parameters.Salt) < 8 || len(parameters.Salt) > 1024 {
@@ -79,8 +73,7 @@ func (c *Client) VerifyResponse(request *cmp.PKIMessage, raw []byte, secret []by
 			mac, err = cmp.ComputePBM(secret, protected, parameters, false)
 		case alg.Algorithm.Equal(oids.OidPBMAC1):
 			var parameters cmp.PBMAC1Params
-			rest, err = asn1.Unmarshal(alg.Parameters.FullBytes, &parameters)
-			if err != nil || len(rest) != 0 {
+			if rest, parseErr := asn1.Unmarshal(alg.Parameters.FullBytes, &parameters); parseErr != nil || len(rest) != 0 {
 				return nil, fmt.Errorf("invalid CMP response PBMAC1 parameters")
 			}
 			mac, err = cmp.ComputePBMAC1(secret, protected, parameters, false)
@@ -95,7 +88,13 @@ func (c *Client) VerifyResponse(request *cmp.PKIMessage, raw []byte, secret []by
 		}
 	}
 	h, r := response.Header, request.Header
-	if h.Pvno != r.Pvno || (h.Pvno != 2 && h.Pvno != 3) {
+	versionError := false
+	if response.Body.Type == cmp.BodyTypeError {
+		if content, ok := response.Body.Value.(cmp.ErrorMsgContent); ok {
+			versionError = content.Status.Status == cmp.PKIStatusRejection && content.Status.FailInfo.At(cmp.FailInfoUnsupportedVersion) != 0
+		}
+	}
+	if (h.Pvno != cmp.VersionCMP2000 && h.Pvno != cmp.VersionCMP2021) || (h.Pvno != r.Pvno && !versionError) {
 		return nil, fmt.Errorf("CMP response version mismatch")
 	}
 	if len(r.TransactionID) == 0 || !bytes.Equal(h.TransactionID, r.TransactionID) {

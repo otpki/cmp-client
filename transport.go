@@ -68,12 +68,12 @@ func postCMP(ctx context.Context, hc *http.Client, endpoint string, der []byte, 
 		return nil, fmt.Errorf("CMP HTTP exchange: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
+	if resp.StatusCode < http.StatusOK || (resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest) || resp.StatusCode >= 600 {
 		return nil, fmt.Errorf("CMP HTTP status %d", resp.StatusCode)
 	}
 	mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil || mediaType != "application/pkixcmp" {
-		return nil, fmt.Errorf("unexpected CMP response media type %q", resp.Header.Get("Content-Type"))
+		return nil, fmt.Errorf("CMP HTTP status %d: unexpected CMP response media type %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 	if resp.ContentLength > limit {
 		return nil, fmt.Errorf("CMP response exceeds %d bytes", limit)
