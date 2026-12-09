@@ -7,6 +7,7 @@ import (
 	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/cmp"
 	"github.com/otpki/otpki-pkg/crmf"
+	"github.com/otpki/otpki-pkg/pkiutil"
 )
 
 // ProtocolError is an authenticated CMP error or rejected certificate request.
@@ -57,6 +58,22 @@ func checkIssuedKeys(request *cmp.PKIMessage, result *enrollmentResult) error {
 	switch body := request.Body.Value.(type) {
 	case crmf.CertReqMessages:
 		for _, crm := range body {
+			if len(crm.CertReq.CertTemplate.PublicKey.SubjectPublicKey.Bytes) == 0 {
+				preferred := crm.CertReq.CertTemplate.PublicKey.Algorithm
+				for _, response := range result.Responses {
+					if response.CertReqID != crm.CertReq.CertReqID {
+						continue
+					}
+					actual, err := pkiutil.SubjectPublicKeyInfoFromPublicKey(response.Certificate.PublicKey)
+					if err != nil {
+						return err
+					}
+					if len(preferred.Algorithm) > 0 && (!preferred.Algorithm.Equal(actual.Algorithm.Algorithm) || (len(preferred.Parameters.FullBytes) > 0 && !bytes.Equal(preferred.Parameters.FullBytes, actual.Algorithm.Parameters.FullBytes))) {
+						return fmt.Errorf("generated key algorithm does not match request %d", response.CertReqID)
+					}
+				}
+				continue
+			}
 			key, err := crmf.PublicKey(crm.CertReq)
 			if err != nil {
 				return err
@@ -76,7 +93,7 @@ func checkIssuedKeys(request *cmp.PKIMessage, result *enrollmentResult) error {
 		expected[-1] = csr.RawSubjectPublicKeyInfo
 	}
 	for _, response := range result.Responses {
-		if response.Certificate == nil || !bytes.Equal(expected[response.CertReqID], response.Certificate.RawSubjectPublicKeyInfo) {
+		if response.Certificate == nil || (response.PrivateKey == nil && !bytes.Equal(expected[response.CertReqID], response.Certificate.RawSubjectPublicKeyInfo)) {
 			return fmt.Errorf("issued certificate key does not match request %d", response.CertReqID)
 		}
 	}

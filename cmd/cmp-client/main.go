@@ -47,6 +47,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	endpoint := flags.String("url", "", "CMP HTTP(S) endpoint")
 	commonName := flags.String("common-name", "", "requested subject common name (CRMF operations)")
 	recipientName := flags.String("recipient", "", "recipient common name; defaults to pinned server certificate subject")
+	version := flags.Int("cmp-version", 0, "CMP version 2 or 3; defaults to 3 for server key generation, otherwise 2")
+	serverKeygen := flags.Bool("server-keygen", false, "request a server-generated key using the alias key type (IR/CR/KUR)")
+	keyOutput := flags.String("key-out", "", "write the server-generated PKCS#8 private key here (required with --server-keygen)")
 	keyPath := flags.String("key", "", "requested certificate's PEM private key (IR/CR/KUR)")
 	signerKeyPath := flags.String("signer-key", "", "PEM message-protection private key (CR/KUR/P10CR)")
 	signerCertPath := flags.String("signer-cert", "", "PEM message-protection certificate (CR/KUR/P10CR)")
@@ -76,8 +79,24 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if *timeout <= 0 {
 		return fmt.Errorf("--timeout must be positive")
 	}
+	if *version != 0 && (*version < 2 || *version > 3 || (command != "ir" && command != "cr" && command != "kur")) {
+		return fmt.Errorf("--cmp-version supports 2 or 3 for IR/CR/KUR")
+	}
 	if *usePBMAC1 && command != "ir" {
 		return fmt.Errorf("--pbmac1 is supported with IR; use Exchange for other MAC-protected messages")
+	}
+	if *serverKeygen && (command == "p10cr" || *keyOutput == "" || *keyPath != "") {
+		return fmt.Errorf("--server-keygen requires IR/CR/KUR, --key-out and no --key")
+	}
+	if *serverKeygen {
+		if _, err := os.Lstat(*keyOutput); err == nil { // #nosec G703 -- The CLI user explicitly selects the key output file.
+			return fmt.Errorf("key output file already exists")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if !*serverKeygen && *keyOutput != "" {
+		return fmt.Errorf("--key-out requires --server-keygen")
 	}
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
@@ -104,6 +123,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	var generated crypto.Signer
 	var issued *x509.Certificate
 	var caPubs []*x509.Certificate
 	if command == "ir" {
@@ -122,14 +142,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if len(secret) == 0 {
 			return fmt.Errorf("empty bootstrap secret")
 		}
-		key, err := readKey(*keyPath)
+		var key crypto.Signer
+		if !*serverKeygen {
+			key, err = readKey(*keyPath)
+			if err != nil {
+				return err
+			}
+		}
+		response, err := client.IR(ctx, cmpclient.IRRequest{
+			Version:             *version,
+			ServerKeyGeneration: *serverKeygen,
+			UsePBMAC1:           *usePBMAC1,
+			URL:                 *endpoint,
+			Sender:              sender,
+			Recipient:           recipient,
+			Subject:             pkix.Name{CommonName: *commonName},
+			SignerKey:           key,
+			SharedSecret:        secret,
+			SenderKID:           []byte(*senderKID),
+		})
 		if err != nil {
 			return err
 		}
-		response, err := client.IR(ctx, cmpclient.IRRequest{UsePBMAC1: *usePBMAC1, URL: *endpoint, Sender: sender, Recipient: recipient, Subject: pkix.Name{CommonName: *commonName}, SignerKey: key, SharedSecret: secret, SenderKID: []byte(*senderKID)})
-		if err != nil {
-			return err
-		}
+		generated = response.PrivateKey
 		issued = response.Certificate
 		caPubs = response.CAPubs
 	} else {
@@ -157,14 +192,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return err
 			}
+			generated = response.PrivateKey
 			issued = response.Certificate
 			caPubs = response.CAPubs
 		} else {
-			key, err := readKey(*keyPath)
-			if err != nil {
-				return err
+			var key crypto.Signer
+			if !*serverKeygen {
+				key, err = readKey(*keyPath)
+				if err != nil {
+					return err
+				}
 			}
-			request := cmpclient.CRRequest{URL: *endpoint, Sender: sender, Recipient: recipient, Subject: pkix.Name{CommonName: *commonName}, SignerCert: cert, SignerKey: signer, POPSignerKey: key, SenderKID: []byte(*senderKID)}
+			request := cmpclient.CRRequest{
+				Version:             *version,
+				ServerKeyGeneration: *serverKeygen,
+				URL:                 *endpoint,
+				Sender:              sender,
+				Recipient:           recipient,
+				Subject:             pkix.Name{CommonName: *commonName},
+				SignerCert:          cert,
+				SignerKey:           signer,
+				POPSignerKey:        key,
+				SenderKID:           []byte(*senderKID),
+			}
 			var response *cmpclient.CRResponse
 			if command == "cr" {
 				response, err = client.CR(ctx, request)
@@ -174,12 +224,32 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if err != nil {
 				return err
 			}
+			generated = response.PrivateKey
 			issued = response.Certificate
 			caPubs = response.CAPubs
 		}
 	}
 	if issued == nil {
 		return fmt.Errorf("CMP enrollment returned no certificate")
+	}
+	if *serverKeygen {
+		if generated == nil {
+			return fmt.Errorf("CMP enrollment returned no generated key")
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(generated)
+		if err != nil {
+			return err
+		}
+		defer clear(keyDER)
+		keyFile, err := os.OpenFile(*keyOutput, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // #nosec G703 -- The CLI user explicitly selects the key output file.
+		if err != nil {
+			return err
+		}
+		writeErr := pem.Encode(keyFile, &pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
+		closeErr := keyFile.Close()
+		if err := errors.Join(writeErr, closeErr); err != nil {
+			return err
+		}
 	}
 	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issued.Raw})
 	if *output != "" {

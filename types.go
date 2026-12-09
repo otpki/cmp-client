@@ -22,7 +22,11 @@ type IRRequestEntry struct {
 
 // IRRequest represents an Initialization Request (IR) using PBM or PBMAC1 protection.
 type IRRequest struct {
-	URL string
+	// Version defaults to v2, or v3 when requesting server key generation.
+	Version int
+	// ServerKeyGeneration requests a key using the alias key type instead of a local POP key.
+	ServerKeyGeneration bool
+	URL                 string
 
 	Sender    asn1.RawValue
 	Recipient asn1.RawValue
@@ -46,12 +50,14 @@ type IRRequest struct {
 }
 
 type EnrollmentResponseEntry struct {
+	PrivateKey  crypto.Signer
 	CertReqID   int
 	Certificate *x509.Certificate
 }
 
 // IRResponse represents the result of an IR operation.
 type IRResponse struct {
+	PrivateKey   crypto.Signer
 	Certificate  *x509.Certificate
 	Certificates []*x509.Certificate
 	Responses    []EnrollmentResponseEntry
@@ -71,7 +77,10 @@ type CRMFRequestEntry struct {
 // CRRequest represents a Certification Request (CR) using signature protection
 // and signature-based proof-of-possession.
 type CRRequest struct {
-	URL string
+	// Version defaults to v2, or v3 when requesting server key generation.
+	Version             int
+	ServerKeyGeneration bool
+	URL                 string
 
 	Sender    asn1.RawValue
 	Recipient asn1.RawValue
@@ -97,6 +106,7 @@ type CRRequest struct {
 
 // CRResponse represents the result of a CR operation.
 type CRResponse struct {
+	PrivateKey   crypto.Signer
 	Certificate  *x509.Certificate
 	Certificates []*x509.Certificate
 	Responses    []EnrollmentResponseEntry

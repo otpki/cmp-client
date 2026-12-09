@@ -40,11 +40,13 @@ func (c *Client) KUR(ctx context.Context, req KURRequest) (*KURResponse, error) 
 		func(msg *cmp.PKIMessage) error {
 			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
 		},
+		req.SignerKey,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return &KURResponse{
+		PrivateKey:   firstPrivateKey(result.Responses),
 		Certificate:  result.Certificate,
 		Certificates: result.Certificates,
 		Responses:    result.Responses,
