@@ -76,11 +76,11 @@ func buildIRCertReqMessages(req IRRequest) (crmf.CertReqMessages, error) {
 	msgs := make(crmf.CertReqMessages, 0, len(entries))
 	seen := make(map[int]struct{}, len(entries))
 	for i, entry := range entries {
-		if entry.SignerKey == nil {
+		if !req.ServerKeyGeneration && entry.SignerKey == nil {
 			return nil, fmt.Errorf("missing IR signer key for request %d", i)
 		}
 
-		spki, err := requestPublicKey(entry.PublicKey, entry.SignerKey)
+		spki, err := enrollmentPublicKey(entry.PublicKey, entry.SignerKey, req.ServerKeyGeneration)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +103,7 @@ func buildIRCertReqMessages(req IRRequest) (crmf.CertReqMessages, error) {
 			return nil, err
 		}
 
-		popo, err := crmf.BuildSignaturePOP(certReqDER, entry.SignerKey, nil)
+		popo, err := enrollmentPOP(certReqDER, entry.SignerKey, req.ServerKeyGeneration)
 		if err != nil {
 			return nil, fmt.Errorf("build IR POP for request %d: %w", i, err)
 		}
@@ -148,6 +148,10 @@ func BuildIRMessage(req IRRequest, random io.Reader) (*cmp.PKIMessage, error) {
 		},
 	}
 
+	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration)
+	if err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 
@@ -166,11 +170,11 @@ func buildCRMFCertReqMessages(req CRRequest, bodyType cmp.PKIBodyType) (crmf.Cer
 	msgs := make(crmf.CertReqMessages, 0, len(entries))
 	seen := make(map[int]struct{}, len(entries))
 	for i, entry := range entries {
-		if entry.POPSignerKey == nil {
+		if !req.ServerKeyGeneration && entry.POPSignerKey == nil {
 			return nil, fmt.Errorf("missing %s POP signer key for request %d", bodyType, i)
 		}
 
-		spki, err := requestPublicKey(entry.PublicKey, entry.POPSignerKey)
+		spki, err := enrollmentPublicKey(entry.PublicKey, entry.POPSignerKey, req.ServerKeyGeneration)
 		if err != nil {
 			return nil, err
 		}
@@ -193,7 +197,7 @@ func buildCRMFCertReqMessages(req CRRequest, bodyType cmp.PKIBodyType) (crmf.Cer
 			return nil, err
 		}
 
-		popo, err := crmf.BuildSignaturePOP(certReqDER, entry.POPSignerKey, nil)
+		popo, err := enrollmentPOP(certReqDER, entry.POPSignerKey, req.ServerKeyGeneration)
 		if err != nil {
 			return nil, fmt.Errorf("build %s POP for request %d: %w", bodyType, i, err)
 		}
@@ -252,6 +256,10 @@ func buildCRMFMessage(bodyType cmp.PKIBodyType, req CRRequest, random io.Reader)
 		}
 	}
 
+	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration)
+	if err != nil {
+		return nil, err
+	}
 	return msg, nil
 }
 
@@ -339,4 +347,34 @@ func requestPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer) (
 		return derived, fmt.Errorf("request public key does not match POP signer")
 	}
 	return spki, nil
+}
+
+func enrollmentPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer, keygen bool) (pkiutil.SubjectPublicKeyInfo, error) {
+	if keygen {
+		if signer != nil || len(spki.SubjectPublicKey.Bytes) > 0 || spki.SubjectPublicKey.BitLength != 0 {
+			return spki, fmt.Errorf("server key generation must omit public key bits and the POP signer")
+		}
+		return spki, nil
+	}
+	return requestPublicKey(spki, signer)
+}
+
+func enrollmentPOP(der []byte, signer crypto.Signer, keygen bool) (asn1.RawValue, error) {
+	if keygen {
+		return asn1.RawValue{}, nil
+	}
+	return crmf.BuildSignaturePOP(der, signer, nil)
+}
+
+func enrollmentVersion(version int, keygen bool) (int, error) {
+	if version == 0 {
+		if keygen {
+			return cmp.VersionCMP2021, nil
+		}
+		return cmp.VersionCMP2000, nil
+	}
+	if version != cmp.VersionCMP2000 && version != cmp.VersionCMP2021 {
+		return 0, fmt.Errorf("unsupported CMP version %d", version)
+	}
+	return version, nil
 }

@@ -2,6 +2,7 @@ package cmpclient
 
 import (
 	"context"
+	"crypto"
 	"encoding/asn1"
 	"errors"
 	"fmt"
@@ -40,6 +41,7 @@ func (c *Client) exchangeEnrollment(
 	op string,
 	secret []byte,
 	protect protectMessageFunc,
+	deliveryKey crypto.Signer,
 ) (*enrollmentResult, error) {
 	if msg == nil {
 		return nil, fmt.Errorf("%s: nil request message", op)
@@ -63,6 +65,9 @@ func (c *Client) exchangeEnrollment(
 	}
 	result, err := parseEnrollmentResult(rawResp, expectedBodyType, op)
 	if err != nil {
+		return nil, err
+	}
+	if err := c.decryptGeneratedKeys(msg, result, secret, deliveryKey); err != nil {
 		return nil, err
 	}
 	aggregate := mergeEnrollmentResult(nil, result)
@@ -135,6 +140,9 @@ func (c *Client) exchangeEnrollment(
 			active[request.CertReqID] = true
 		}
 		if err := checkResultIDs(result, active); err != nil {
+			return nil, err
+		}
+		if err := c.decryptGeneratedKeys(msg, result, secret, deliveryKey); err != nil {
 			return nil, err
 		}
 		aggregate = mergeEnrollmentResult(aggregate, result)

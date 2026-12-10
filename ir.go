@@ -43,11 +43,13 @@ func (c *Client) IR(ctx context.Context, req IRRequest) (*IRResponse, error) {
 			}
 			return ApplyPBMProtection(msg, req.SharedSecret, rnd)
 		},
+		nil,
 	)
 	if err != nil {
 		return nil, err
 	}
 	return &IRResponse{
+		PrivateKey:   firstPrivateKey(result.Responses),
 		Certificate:  result.Certificate,
 		Certificates: result.Certificates,
 		Responses:    result.Responses,

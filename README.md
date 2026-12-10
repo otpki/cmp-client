@@ -36,10 +36,20 @@ the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmati
 or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
 deadlines are honored. PKCS#10 responses must use request ID `-1`.
 
-Server-generated keys remain follow-up work. `BuildCertConfMessage` and `Exchange`
-support caller-controlled acceptance or rejection. Enrollment returns the issuance
-message/raw bytes and per-request results.
-Persist issued private keys yourself; the CLI never generates or stores them.
+Set `ServerKeyGeneration` on IR/CR/KUR to request a server-generated key
+(default CMP v3; set `Version` to 2 for legacy RSA certificate delivery).
+The client verifies and decrypts the key package, checks it against the certificate,
+and returns `PrivateKey`. Delivery supports immediate issuance using a shared
+secret or an RSA encryption-capable authentication certificate; the alias CA
+signs the package using RSA or ECDSA. Core handles archival and recovery.
+
+For the CLI, use `--server-keygen --key-out generated-key.pem` instead of `--key`.
+Use `--cmp-version 2` with CR/KUR for legacy delivery.
+The PKCS#8 file is created with mode 0600 and never overwrites an existing file.
+API callers must persist returned keys themselves.
+
+`BuildCertConfMessage` and `Exchange` support explicit acceptance or rejection.
+Enrollment also returns raw response bytes and per-request results.
 
 ## Go API
 
