@@ -338,7 +338,7 @@ func TestPollingCancellationAndNonceContinuity(t *testing.T) {
 func TestProtocolErrorRetainsStatus(t *testing.T) {
 	t.Parallel()
 	raw := mustMarshalClientPKIMessage(t, &cmp.PKIMessage{Header: cmp.PKIHeader{Pvno: 2}, Body: cmp.PKIBody{Type: cmp.BodyTypeError, Value: cmp.ErrorMsgContent{Status: cmp.PKIStatusInfo{Status: cmp.PKIStatusRejection}, ErrorCode: 42}}})
-	_, err := parseEnrollmentResult(raw, cmp.BodyTypeIP, "IR")
+	_, err := parseEnrollmentResult(raw, cmp.BodyTypeIP, "IR", nil)
 	var protocolErr *ProtocolError
 	require.True(t, errors.As(err, &protocolErr))
 	require.Equal(t, 42, protocolErr.Code)

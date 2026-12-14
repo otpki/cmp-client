@@ -41,6 +41,7 @@ func (c *Client) CR(ctx context.Context, req CRRequest) (*CRResponse, error) {
 			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
 		},
 		req.SignerKey,
+		req.encryptionKeys(),
 	)
 	if err != nil {
 		return nil, err

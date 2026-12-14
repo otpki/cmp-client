@@ -3,8 +3,8 @@ module github.com/otpki/cmp-client
 go 1.27.4
 
 require (
-	github.com/otpki/iogo v0.0.0-20261112152310-36bbc5e4b73f
-	github.com/otpki/otpki-pkg v0.0.0-20261210173233-4e25233faf82
+	github.com/otpki/iogo v0.0.0-20261215163425-d0c6446dc56d
+	github.com/otpki/otpki-pkg v0.0.0-20261215164059-6f84d8c751e0
 	github.com/stretchr/testify v1.12.1
 )
 

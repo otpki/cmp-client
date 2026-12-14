@@ -41,6 +41,7 @@ func (c *Client) P10CR(ctx context.Context, req P10CRRequest) (*P10CRResponse, e
 			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
 		},
 		nil,
+		nil,
 	)
 	if err != nil {
 		return nil, err

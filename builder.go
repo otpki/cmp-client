@@ -65,22 +65,24 @@ func buildIRCertReqMessages(req IRRequest) (crmf.CertReqMessages, error) {
 	entries := req.Requests
 	if len(entries) == 0 {
 		entries = []IRRequestEntry{{
-			CertReqID:  0,
-			Subject:    req.Subject,
-			PublicKey:  req.PublicKey,
-			SignerKey:  req.SignerKey,
-			Extensions: req.Extensions,
+			CertReqID:     0,
+			Subject:       req.Subject,
+			PublicKey:     req.PublicKey,
+			SignerKey:     req.SignerKey,
+			EncryptionKey: req.EncryptionKey,
+			POPMethod:     req.POPMethod,
+			Extensions:    req.Extensions,
 		}}
 	}
 
 	msgs := make(crmf.CertReqMessages, 0, len(entries))
 	seen := make(map[int]struct{}, len(entries))
 	for i, entry := range entries {
-		if !req.ServerKeyGeneration && entry.SignerKey == nil {
+		if !req.ServerKeyGeneration && entry.SignerKey == nil && entry.EncryptionKey == nil {
 			return nil, fmt.Errorf("missing IR signer key for request %d", i)
 		}
 
-		spki, err := enrollmentPublicKey(entry.PublicKey, entry.SignerKey, req.ServerKeyGeneration)
+		spki, err := enrollmentPublicKey(entry.PublicKey, entry.SignerKey, req.ServerKeyGeneration, entry.EncryptionKey)
 		if err != nil {
 			return nil, err
 		}
@@ -103,7 +105,7 @@ func buildIRCertReqMessages(req IRRequest) (crmf.CertReqMessages, error) {
 			return nil, err
 		}
 
-		popo, err := enrollmentPOP(certReqDER, entry.SignerKey, req.ServerKeyGeneration)
+		popo, err := enrollmentPOP(certReqDER, entry.SignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod)
 		if err != nil {
 			return nil, fmt.Errorf("build IR POP for request %d: %w", i, err)
 		}
@@ -148,7 +150,7 @@ func BuildIRMessage(req IRRequest, random io.Reader) (*cmp.PKIMessage, error) {
 		},
 	}
 
-	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration)
+	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration || len(req.encryptionKeys()) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -159,22 +161,24 @@ func buildCRMFCertReqMessages(req CRRequest, bodyType cmp.PKIBodyType) (crmf.Cer
 	entries := req.Requests
 	if len(entries) == 0 {
 		entries = []CRMFRequestEntry{{
-			CertReqID:    0,
-			Subject:      req.Subject,
-			PublicKey:    req.PublicKey,
-			POPSignerKey: req.POPSignerKey,
-			Extensions:   req.Extensions,
+			CertReqID:     0,
+			Subject:       req.Subject,
+			PublicKey:     req.PublicKey,
+			POPSignerKey:  req.POPSignerKey,
+			EncryptionKey: req.EncryptionKey,
+			POPMethod:     req.POPMethod,
+			Extensions:    req.Extensions,
 		}}
 	}
 
 	msgs := make(crmf.CertReqMessages, 0, len(entries))
 	seen := make(map[int]struct{}, len(entries))
 	for i, entry := range entries {
-		if !req.ServerKeyGeneration && entry.POPSignerKey == nil {
+		if !req.ServerKeyGeneration && entry.POPSignerKey == nil && entry.EncryptionKey == nil {
 			return nil, fmt.Errorf("missing %s POP signer key for request %d", bodyType, i)
 		}
 
-		spki, err := enrollmentPublicKey(entry.PublicKey, entry.POPSignerKey, req.ServerKeyGeneration)
+		spki, err := enrollmentPublicKey(entry.PublicKey, entry.POPSignerKey, req.ServerKeyGeneration, entry.EncryptionKey)
 		if err != nil {
 			return nil, err
 		}
@@ -197,7 +201,7 @@ func buildCRMFCertReqMessages(req CRRequest, bodyType cmp.PKIBodyType) (crmf.Cer
 			return nil, err
 		}
 
-		popo, err := enrollmentPOP(certReqDER, entry.POPSignerKey, req.ServerKeyGeneration)
+		popo, err := enrollmentPOP(certReqDER, entry.POPSignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod)
 		if err != nil {
 			return nil, fmt.Errorf("build %s POP for request %d: %w", bodyType, i, err)
 		}
@@ -256,7 +260,7 @@ func buildCRMFMessage(bodyType cmp.PKIBodyType, req CRRequest, random io.Reader)
 		}
 	}
 
-	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration)
+	msg.Header.Pvno, err = enrollmentVersion(req.Version, req.ServerKeyGeneration || len(req.encryptionKeys()) > 0)
 	if err != nil {
 		return nil, err
 	}
@@ -327,12 +331,12 @@ func BuildP10CRMessage(req P10CRRequest, random io.Reader) (*cmp.PKIMessage, err
 	return msg, nil
 }
 
-func requestPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer) (pkiutil.SubjectPublicKeyInfo, error) {
-	derived, err := pkiutil.SubjectPublicKeyInfoFromPublicKey(signer.Public())
+func requestPublicKey(spki pkiutil.SubjectPublicKeyInfo, public crypto.PublicKey) (pkiutil.SubjectPublicKeyInfo, error) {
+	derived, err := pkiutil.SubjectPublicKeyInfoFromPublicKey(public)
 	if err != nil {
 		return derived, err
 	}
-	if len(spki.Algorithm.Algorithm) == 0 {
+	if len(spki.Algorithm.Algorithm) == 0 && len(spki.SubjectPublicKey.Bytes) == 0 && spki.SubjectPublicKey.BitLength == 0 {
 		return derived, nil
 	}
 	actual, err := asn1.Marshal(spki)
@@ -344,24 +348,37 @@ func requestPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer) (
 		return derived, err
 	}
 	if !bytes.Equal(actual, expected) {
-		return derived, fmt.Errorf("request public key does not match POP signer")
+		return derived, fmt.Errorf("request public key does not match POP key")
 	}
 	return spki, nil
 }
 
-func enrollmentPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer, keygen bool) (pkiutil.SubjectPublicKeyInfo, error) {
+func enrollmentPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer, keygen bool, encryptionKey crypto.PrivateKey) (pkiutil.SubjectPublicKeyInfo, error) {
 	if keygen {
-		if signer != nil || len(spki.SubjectPublicKey.Bytes) > 0 || spki.SubjectPublicKey.BitLength != 0 {
+		if encryptionKey != nil || signer != nil || len(spki.SubjectPublicKey.Bytes) > 0 || spki.SubjectPublicKey.BitLength != 0 {
 			return spki, fmt.Errorf("server key generation must omit public key bits and the POP signer")
 		}
 		return spki, nil
 	}
-	return requestPublicKey(spki, signer)
+	if encryptionKey != nil {
+		if signer != nil {
+			return spki, fmt.Errorf("choose signature or decryption POP")
+		}
+		public, err := encryptionPublicKey(encryptionKey)
+		if err != nil {
+			return spki, err
+		}
+		return requestPublicKey(spki, public)
+	}
+	return requestPublicKey(spki, signer.Public())
 }
 
-func enrollmentPOP(der []byte, signer crypto.Signer, keygen bool) (asn1.RawValue, error) {
+func enrollmentPOP(der []byte, signer crypto.Signer, keygen bool, encryptionKey crypto.PrivateKey, method crmf.SubsequentMessage) (asn1.RawValue, error) {
 	if keygen {
 		return asn1.RawValue{}, nil
+	}
+	if encryptionKey != nil {
+		return crmf.BuildSubsequentPOP(method)
 	}
 	return crmf.BuildSignaturePOP(der, signer, nil)
 }

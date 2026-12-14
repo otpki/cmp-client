@@ -6,6 +6,7 @@ import (
 	"encoding/asn1"
 
 	"github.com/otpki/otpki-pkg/cmp"
+	"github.com/otpki/otpki-pkg/crmf"
 
 	"github.com/otpki/otpki-pkg/pkiutil"
 
@@ -13,6 +14,11 @@ import (
 )
 
 type IRRequestEntry struct {
+	// EncryptionKey selects decryption POP instead of signature POP.
+	EncryptionKey crypto.PrivateKey
+	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.
+	POPMethod crmf.SubsequentMessage
+
 	CertReqID  int
 	Subject    pkix.Name
 	Extensions []pkix.Extension
@@ -22,7 +28,12 @@ type IRRequestEntry struct {
 
 // IRRequest represents an Initialization Request (IR) using PBM or PBMAC1 protection.
 type IRRequest struct {
-	// Version defaults to v2, or v3 when requesting server key generation.
+	// EncryptionKey selects decryption POP instead of signature POP.
+	EncryptionKey crypto.PrivateKey
+	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.
+	POPMethod crmf.SubsequentMessage
+
+	// Version defaults to v2, or v3 for server key generation or decryption POP.
 	Version int
 	// ServerKeyGeneration requests a key using the alias key type instead of a local POP key.
 	ServerKeyGeneration bool
@@ -67,6 +78,11 @@ type IRResponse struct {
 }
 
 type CRMFRequestEntry struct {
+	// EncryptionKey selects decryption POP instead of signature POP.
+	EncryptionKey crypto.PrivateKey
+	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.
+	POPMethod crmf.SubsequentMessage
+
 	CertReqID    int
 	Subject      pkix.Name
 	Extensions   []pkix.Extension
@@ -75,9 +91,14 @@ type CRMFRequestEntry struct {
 }
 
 // CRRequest represents a Certification Request (CR) using signature protection
-// and signature-based proof-of-possession.
+// and signature or decryption proof-of-possession.
 type CRRequest struct {
-	// Version defaults to v2, or v3 when requesting server key generation.
+	// EncryptionKey selects decryption POP instead of signature POP.
+	EncryptionKey crypto.PrivateKey
+	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.
+	POPMethod crmf.SubsequentMessage
+
+	// Version defaults to v2, or v3 for server key generation or decryption POP.
 	Version             int
 	ServerKeyGeneration bool
 	URL                 string

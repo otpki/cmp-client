@@ -33,7 +33,7 @@ func TestParseEnrollmentResultHandlesWaitingResponse(t *testing.T) {
 		},
 	})
 
-	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR")
+	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR", nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.True(t, result.Pending)
@@ -58,7 +58,7 @@ func TestParseEnrollmentResultHandlesPollRep(t *testing.T) {
 		},
 	})
 
-	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR")
+	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR", nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.True(t, result.Pending)
@@ -87,7 +87,7 @@ func TestParseEnrollmentResultHandlesMultiPollRep(t *testing.T) {
 		},
 	})
 
-	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR")
+	result, err := parseEnrollmentResult(rawResp, cmp.BodyTypeCP, "CR", nil)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	require.True(t, result.Pending)

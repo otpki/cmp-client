@@ -42,6 +42,7 @@ func (c *Client) exchangeEnrollment(
 	secret []byte,
 	protect protectMessageFunc,
 	deliveryKey crypto.Signer,
+	popKeys map[int]popCredential,
 ) (*enrollmentResult, error) {
 	if msg == nil {
 		return nil, fmt.Errorf("%s: nil request message", op)
@@ -49,7 +50,7 @@ func (c *Client) exchangeEnrollment(
 	if protect == nil {
 		return nil, fmt.Errorf("%s: missing message protector", op)
 	}
-	if !c.ExplicitConfirmation {
+	if !c.ExplicitConfirmation && !hasIndirectPOP(popKeys) {
 		msg.Header.GeneralInfo = append(msg.Header.GeneralInfo, cmp.InfoTypeAndValue{
 			InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},
 		})
@@ -60,10 +61,17 @@ func (c *Client) exchangeEnrollment(
 		return nil, err
 	}
 
-	if _, err := c.VerifyResponse(msg, rawResp, secret); err != nil {
+	verified, err := c.VerifyResponse(msg, rawResp, secret)
+	if err != nil {
 		return nil, err
 	}
-	result, err := parseEnrollmentResult(rawResp, expectedBodyType, op)
+	if verified.Body.Type == cmp.BodyTypePOPDecChall {
+		rawResp, err = c.answerPOPChallenge(ctx, hc, url, rnd, msg, verified, popKeys, secret, protect)
+		if err != nil {
+			return nil, err
+		}
+	}
+	result, err := parseEnrollmentResult(rawResp, expectedBodyType, op, popKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +135,7 @@ func (c *Client) exchangeEnrollment(
 		if _, err := c.VerifyResponse(pollMsg, rawResp, secret); err != nil {
 			return nil, err
 		}
-		result, err = parseEnrollmentResult(rawResp, expectedBodyType, op)
+		result, err = parseEnrollmentResult(rawResp, expectedBodyType, op, popKeys)
 		if err != nil {
 			return nil, err
 		}

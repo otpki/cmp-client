@@ -18,6 +18,7 @@ import (
 
 	cmpclient "github.com/otpki/cmp-client"
 	"github.com/otpki/iogo/crypto/x509"
+	"github.com/otpki/otpki-pkg/crmf"
 )
 
 func main() {
@@ -47,7 +48,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	endpoint := flags.String("url", "", "CMP HTTP(S) endpoint")
 	commonName := flags.String("common-name", "", "requested subject common name (CRMF operations)")
 	recipientName := flags.String("recipient", "", "recipient common name; defaults to pinned server certificate subject")
-	version := flags.Int("cmp-version", 0, "CMP version 2 or 3; defaults to 3 for server key generation, otherwise 2")
+	version := flags.Int("cmp-version", 0, "CMP version 2 or 3; defaults to 3 for server key generation or decryption POP, otherwise 2")
+	encryptionPOP := flags.String("encryption-pop", "", "decryption POP: encrypted-cert or challenge (IR/CR/KUR; uses --key)")
 	serverKeygen := flags.Bool("server-keygen", false, "request a server-generated key using the alias key type (IR/CR/KUR)")
 	keyOutput := flags.String("key-out", "", "write the server-generated PKCS#8 private key here (required with --server-keygen)")
 	keyPath := flags.String("key", "", "requested certificate's PEM private key (IR/CR/KUR)")
@@ -81,6 +83,19 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	if *version != 0 && (*version < 2 || *version > 3 || (command != "ir" && command != "cr" && command != "kur")) {
 		return fmt.Errorf("--cmp-version supports 2 or 3 for IR/CR/KUR")
+	}
+	popMethod := crmf.EncryptedCertificate
+	if *encryptionPOP != "" {
+		if *serverKeygen || (command != "ir" && command != "cr" && command != "kur") {
+			return fmt.Errorf("--encryption-pop requires locally generated keys and IR/CR/KUR")
+		}
+		switch *encryptionPOP {
+		case "encrypted-cert":
+		case "challenge":
+			popMethod = crmf.ChallengeResponse
+		default:
+			return fmt.Errorf("--encryption-pop must be encrypted-cert or challenge")
+		}
 	}
 	if *usePBMAC1 && command != "ir" {
 		return fmt.Errorf("--pbmac1 is supported with IR; use Exchange for other MAC-protected messages")
@@ -143,8 +158,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			return fmt.Errorf("empty bootstrap secret")
 		}
 		var key crypto.Signer
+		var encryptionKey crypto.PrivateKey
 		if !*serverKeygen {
-			key, err = readKey(*keyPath)
+			if *encryptionPOP != "" {
+				encryptionKey, err = readPrivateKey(*keyPath)
+			} else {
+				key, err = readKey(*keyPath)
+			}
 			if err != nil {
 				return err
 			}
@@ -152,6 +172,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		response, err := client.IR(ctx, cmpclient.IRRequest{
 			Version:             *version,
 			ServerKeyGeneration: *serverKeygen,
+			EncryptionKey:       encryptionKey,
+			POPMethod:           popMethod,
 			UsePBMAC1:           *usePBMAC1,
 			URL:                 *endpoint,
 			Sender:              sender,
@@ -197,8 +219,13 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			caPubs = response.CAPubs
 		} else {
 			var key crypto.Signer
+			var encryptionKey crypto.PrivateKey
 			if !*serverKeygen {
-				key, err = readKey(*keyPath)
+				if *encryptionPOP != "" {
+					encryptionKey, err = readPrivateKey(*keyPath)
+				} else {
+					key, err = readKey(*keyPath)
+				}
 				if err != nil {
 					return err
 				}
@@ -206,6 +233,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			request := cmpclient.CRRequest{
 				Version:             *version,
 				ServerKeyGeneration: *serverKeygen,
+				EncryptionKey:       encryptionKey,
+				POPMethod:           popMethod,
 				URL:                 *endpoint,
 				Sender:              sender,
 				Recipient:           recipient,
@@ -289,6 +318,18 @@ func readCertificate(path string) (*x509.Certificate, error) {
 }
 
 func readKey(path string) (crypto.Signer, error) {
+	key, err := readPrivateKey(path)
+	if err != nil {
+		return nil, err
+	}
+	signer, ok := key.(crypto.Signer)
+	if !ok {
+		return nil, fmt.Errorf("private key does not implement crypto.Signer")
+	}
+	return signer, nil
+}
+
+func readPrivateKey(path string) (crypto.PrivateKey, error) {
 	if path == "" {
 		return nil, fmt.Errorf("private key path is required")
 	}
@@ -314,9 +355,5 @@ func readKey(path string) (crypto.Signer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse private key: %w", err)
 	}
-	signer, ok := key.(crypto.Signer)
-	if !ok {
-		return nil, fmt.Errorf("private key does not implement crypto.Signer")
-	}
-	return signer, nil
+	return key, nil
 }

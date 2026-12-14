@@ -11,9 +11,9 @@ OTPKI server, generated server APIs, Docker, or private repository credentials.
 
 | Operation | Request protection | Behavior |
 | --- | --- | --- |
-| IR | PasswordBasedMac or PBMAC1 (PBKDF2/HMAC-SHA256) | CRMF signature POP; one or more requests |
-| CR | Certificate signature | CRMF signature POP; one or more requests |
-| KUR | Certificate signature | New-key CRMF signature POP; one or more requests |
+| IR | PasswordBasedMac or PBMAC1 (PBKDF2/HMAC-SHA256) | Signature or decryption POP; one or more requests |
+| CR | Certificate signature | Signature or decryption POP; one or more requests |
+| KUR | Certificate signature | New-key Signature or decryption POP; one or more requests |
 | P10CR | Certificate signature | Validated PKCS#10 signature |
 | Polling | Same protection as enrollment | Verified responses, transaction and nonce continuity, bounded retries/waits |
 | Confirmation | Same protection as enrollment | Negotiated implicit confirmation or automatic certConf/pkiConf |
@@ -47,6 +47,14 @@ For the CLI, use `--server-keygen --key-out generated-key.pem` instead of `--key
 Use `--cmp-version 2` with CR/KUR for legacy delivery.
 The PKCS#8 file is created with mode 0600 and never overwrites an existing file.
 API callers must persist returned keys themselves.
+
+For RSA encryption-only or ML-KEM enrollment, set `EncryptionKey` and choose
+`POPMethod`: `crmf.EncryptedCertificate` (the default) or `crmf.ChallengeResponse`.
+Message authentication still uses the existing password or signing credential.
+The client decrypts the challenge or certificate and completes POP automatically.
+These requests default to CMP v3; RSA also supports explicit v2.
+The CLI uses `--encryption-pop encrypted-cert` or `--encryption-pop challenge`
+with the locally generated PEM key in `--key`.
 
 `BuildCertConfMessage` and `Exchange` support explicit acceptance or rejection.
 Enrollment also returns raw response bytes and per-request results.

@@ -1,13 +1,17 @@
 package cmpclient
 
 import (
+	"encoding/asn1"
 	"fmt"
 	"slices"
+
+	"github.com/otpki/iogo/crypto/x509"
+	"github.com/otpki/otpki-pkg/crmf"
 
 	cmp "github.com/otpki/otpki-pkg/cmp"
 )
 
-func parseEnrollmentResult(rawResp []byte, expectedBodyType cmp.PKIBodyType, op string) (*enrollmentResult, error) {
+func parseEnrollmentResult(rawResp []byte, expectedBodyType cmp.PKIBodyType, op string, popKeys map[int]popCredential) (*enrollmentResult, error) {
 	respMsg, _, _, err := cmp.DecodePKIMessage(rawResp)
 	if err != nil {
 		return nil, fmt.Errorf("decode PKIMessage: %w", err)
@@ -84,7 +88,29 @@ func parseEnrollmentResult(rawResp []byte, expectedBodyType cmp.PKIBodyType, op 
 				result.CertReqID = response.CertReqID
 			}
 		case cmp.PKIStatusAccepted, cmp.PKIStatusGrantedWithMods:
-			cert, err := extractIssuedCert(response)
+			var cert *x509.Certificate
+			var err error
+			credential, encryptedPOP := popKeys[response.CertReqID]
+			encoded := response.CertifiedKeyPair.CertOrEncCert
+			if encoded.Class == asn1.ClassContextSpecific && encoded.Tag == 1 {
+				if !encryptedPOP || credential.Method != crmf.EncryptedCertificate {
+					return nil, fmt.Errorf("unsolicited encrypted certificate")
+				}
+				var choice asn1.RawValue
+				if rest, parseErr := asn1.Unmarshal(encoded.Bytes, &choice); parseErr != nil || len(rest) != 0 {
+					return nil, fmt.Errorf("invalid encrypted certificate")
+				}
+				plain, decryptErr := cmp.DecryptForPOP(choice, credential.Key, respMsg.Header.Pvno)
+				if decryptErr != nil {
+					return nil, decryptErr
+				}
+				cert, err = x509.ParseCertificate(plain)
+			} else {
+				if encryptedPOP && credential.Method == crmf.EncryptedCertificate {
+					return nil, fmt.Errorf("expected encrypted certificate for indirect POP")
+				}
+				cert, err = extractIssuedCert(response)
+			}
 			if err != nil {
 				return nil, fmt.Errorf(
 					"%s no certificate in response for certReqID %d (status=%d class=%d tag=%d full=%d bytes=%d)",

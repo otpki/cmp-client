@@ -44,6 +44,7 @@ func (c *Client) IR(ctx context.Context, req IRRequest) (*IRResponse, error) {
 			return ApplyPBMProtection(msg, req.SharedSecret, rnd)
 		},
 		nil,
+		req.encryptionKeys(),
 	)
 	if err != nil {
 		return nil, err

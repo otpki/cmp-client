@@ -41,6 +41,7 @@ func (c *Client) KUR(ctx context.Context, req KURRequest) (*KURResponse, error) 
 			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
 		},
 		req.SignerKey,
+		req.encryptionKeys(),
 	)
 	if err != nil {
 		return nil, err
