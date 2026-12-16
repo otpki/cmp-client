@@ -4,7 +4,7 @@ go 1.27.4
 
 require (
 	github.com/otpki/iogo v0.0.0-20261215163425-d0c6446dc56d
-	github.com/otpki/otpki-pkg v0.0.0-20261215164059-6f84d8c751e0
+	github.com/otpki/otpki-pkg v0.0.0-20261216161156-2dbf5f213aa4
 	github.com/stretchr/testify v1.12.1
 )
 

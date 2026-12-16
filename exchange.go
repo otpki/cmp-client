@@ -27,6 +27,14 @@ type Protection struct {
 // Protocol status processing remains with the caller; SendRaw bypasses protection
 // verification entirely for tests that deliberately violate the protocol.
 func (c *Client) Exchange(ctx context.Context, endpoint string, msg *cmp.PKIMessage, protection Protection) (*cmp.PKIMessage, error) {
+	raw, err := c.exchange(ctx, endpoint, msg, protection)
+	if err != nil {
+		return nil, err
+	}
+	return c.VerifyResponse(msg, raw, protection.SharedSecret)
+}
+
+func (c *Client) exchange(ctx context.Context, endpoint string, msg *cmp.PKIMessage, protection Protection) ([]byte, error) {
 	if c == nil || msg == nil {
 		return nil, fmt.Errorf("missing client or message")
 	}
@@ -58,11 +66,7 @@ func (c *Client) Exchange(ctx context.Context, endpoint string, msg *cmp.PKIMess
 	if hc == nil {
 		hc = defaultHTTPClient()
 	}
-	raw, err := c.sendProtectedMessage(ctx, hc, endpoint, msg, protect)
-	if err != nil {
-		return nil, err
-	}
-	return c.VerifyResponse(msg, raw, protection.SharedSecret)
+	return c.sendProtectedMessage(ctx, hc, endpoint, msg, protect)
 }
 
 // DirectoryName encodes a subject/issuer as a CMP directoryName GeneralName.

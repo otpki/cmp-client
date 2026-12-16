@@ -18,6 +18,7 @@ OTPKI server, generated server APIs, Docker, or private repository credentials.
 | Polling | Same protection as enrollment | Verified responses, transaction and nonce continuity, bounded retries/waits |
 | Confirmation | Same protection as enrollment | Negotiated implicit confirmation or automatic certConf/pkiConf |
 | RR | Legacy PBM, PBMAC1, or signature | One or more certificates; verified per-certificate results |
+| Nested (API) | RA signature for added protection; MAC or signature for batches | Preserves inner DER and verifies each response independently |
 | Custom messages | Legacy PBM, PBMAC1, or signature | `Exchange` accepts the shared CMP wire model |
 | Malformed/security tests | Caller-controlled DER | `SendRaw` performs only bounded HTTP transport |
 
@@ -58,6 +59,16 @@ with the locally generated PEM key in `--key`.
 
 `BuildCertConfMessage` and `Exchange` support explicit acceptance or rejection.
 Enrollment also returns raw response bytes and per-request results.
+
+`Nested` forwards already protected messages supplied as `NestedMessage.DER`.
+Set `AddedProtection` to wrap one request with an RA signature; its transaction
+ID and sender nonce are retained, and the response is unwrapped. Otherwise it
+sends a batch under a separate transaction and returns verified inner responses
+in request order. Supply each message's `SharedSecret` for MAC responses, or pin
+`ServerCertificate` for signature responses. Inner authentication remains required.
+Polling and confirmation messages can be forwarded through the same API; each
+new batch uses a fresh outer transaction. Retransmit identical DER with `SendRaw`
+when retrying an existing envelope. Envelopes are limited to 64 inner messages.
 
 ## Go API
 
