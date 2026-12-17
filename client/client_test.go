@@ -193,7 +193,7 @@ func TestBuildersPropagateRandomFailuresAndValidateKeys(t *testing.T) {
 
 func TestEnrollmentOperations(t *testing.T) {
 	t.Parallel()
-	for _, op := range []string{"IR", "IR PBMAC1", "CR", "KUR", "P10CR"} {
+	for _, op := range []string{"IR", "IR PBMAC1", "IR signature", "CR", "KUR", "P10CR"} {
 		t.Run(op, func(t *testing.T) {
 			t.Parallel()
 			cert, signer := testIdentity(t)
@@ -268,15 +268,21 @@ func TestEnrollmentOperations(t *testing.T) {
 			name, err := DirectoryName(pkix.Name{CommonName: "endpoint"})
 			require.NoError(t, err)
 			switch op {
-			case "IR", "IR PBMAC1":
-				resp, err := client.IR(t.Context(), IRRequest{
+			case "IR", "IR PBMAC1", "IR signature":
+				request := IRRequest{
 					UsePBMAC1:    op == "IR PBMAC1",
 					URL:          server.URL,
 					Sender:       name,
 					Recipient:    name,
 					SharedSecret: testSecret,
 					SignerKey:    key,
-				})
+				}
+				if op == "IR signature" {
+					client.ServerCertificate = cert
+					request.SharedSecret = nil
+					request.Protection = Protection{SignerCert: cert, SignerKey: signer}
+				}
+				resp, err := client.IR(t.Context(), request)
 				require.NoError(t, err)
 				require.NotNil(t, resp.Certificate)
 			case "CR", "KUR":
@@ -298,6 +304,33 @@ func TestEnrollmentOperations(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, resp.Certificate)
 			}
+		})
+	}
+}
+
+func TestIRProtectionValidation(t *testing.T) {
+	t.Parallel()
+	cert, key := testIdentity(t)
+	for _, tt := range []struct {
+		name       string
+		protection Protection
+		secret     []byte
+		pin        bool
+		want       string
+	}{
+		{name: "missing credentials", want: "exactly one"},
+		{name: "missing pin", protection: Protection{SignerCert: cert, SignerKey: key}, want: "ServerCertificate"},
+		{name: "mixed protection", protection: Protection{SignerCert: cert, SignerKey: key, SharedSecret: testSecret}, pin: true, want: "exactly one"},
+		{name: "mixed request fields", protection: Protection{SignerCert: cert, SignerKey: key}, secret: testSecret, pin: true, want: "not both"},
+		{name: "PBMAC1 without secret", protection: Protection{SignerCert: cert, SignerKey: key, UsePBMAC1: true}, pin: true, want: "requires a shared secret"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			client := New()
+			if tt.pin {
+				client.ServerCertificate = cert
+			}
+			_, err := client.IR(t.Context(), IRRequest{SignerKey: key, Protection: tt.protection, SharedSecret: tt.secret})
+			require.ErrorContains(t, err, tt.want)
 		})
 	}
 }

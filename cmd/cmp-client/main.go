@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	cmpclient "github.com/otpki/cmp-client"
+	cmpclient "github.com/otpki/cmp-client/client"
 	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/crmf"
 )
@@ -53,8 +53,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	serverKeygen := flags.Bool("server-keygen", false, "request a server-generated key using the alias key type (IR/CR/KUR)")
 	keyOutput := flags.String("key-out", "", "write the server-generated PKCS#8 private key here (required with --server-keygen)")
 	keyPath := flags.String("key", "", "requested certificate's PEM private key (IR/CR/KUR)")
-	signerKeyPath := flags.String("signer-key", "", "PEM message-protection private key (CR/KUR/P10CR)")
-	signerCertPath := flags.String("signer-cert", "", "PEM message-protection certificate (CR/KUR/P10CR)")
+	signerKeyPath := flags.String("signer-key", "", "PEM message-protection private key")
+	signerCertPath := flags.String("signer-cert", "", "PEM message-protection certificate")
 	serverCertPath := flags.String("server-cert", "", "PEM certificate pin for CMP response signatures")
 	csrPath := flags.String("csr", "", "PEM or DER PKCS#10 request (P10CR)")
 	usePBMAC1 := flags.Bool("pbmac1", false, "use PBMAC1 (PBKDF2/HMAC-SHA-256) for IR")
@@ -138,24 +138,49 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	signature := command != "ir" || *signerCertPath != "" || *signerKeyPath != ""
+	var cert *x509.Certificate
+	var signer crypto.Signer
+	if signature {
+		if *signerCertPath == "" || *signerKeyPath == "" || serverCert == nil {
+			return fmt.Errorf("signature enrollment requires --signer-cert, --signer-key and --server-cert")
+		}
+		if command == "ir" && (*secretFile != "" || *secretEnv != "" || *usePBMAC1) {
+			return fmt.Errorf("signature enrollment cannot use a shared secret or --pbmac1")
+		}
+		cert, err = readCertificate(*signerCertPath)
+		if err != nil {
+			return err
+		}
+		signer, err = readKey(*signerKeyPath)
+		if err != nil {
+			return err
+		}
+		sender = asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 4, IsCompound: true, Bytes: cert.RawSubject}
+	}
 	var generated crypto.Signer
 	var issued *x509.Certificate
 	var caPubs []*x509.Certificate
 	if command == "ir" {
-		if (*secretFile == "") == (*secretEnv == "") {
-			return fmt.Errorf("IR requires exactly one of --secret-file and --secret-env")
-		}
-		var secret []byte
-		if *secretFile != "" {
-			secret, err = os.ReadFile(*secretFile) // #nosec G703 -- The local CLI user explicitly selects the credential file.
+		var protection cmpclient.Protection
+		if signature {
+			protection = cmpclient.Protection{SignerCert: cert, SignerKey: signer}
 		} else {
-			secret = []byte(os.Getenv(*secretEnv))
-		}
-		if err != nil {
-			return fmt.Errorf("read bootstrap secret: %w", err)
-		}
-		if len(secret) == 0 {
-			return fmt.Errorf("empty bootstrap secret")
+			if (*secretFile == "") == (*secretEnv == "") {
+				return fmt.Errorf("IR requires exactly one of --secret-file and --secret-env")
+			}
+			if *secretFile != "" {
+				protection.SharedSecret, err = os.ReadFile(*secretFile) // #nosec G703 -- The local CLI user explicitly selects the credential file.
+			} else {
+				protection.SharedSecret = []byte(os.Getenv(*secretEnv))
+			}
+			if err != nil {
+				return fmt.Errorf("read bootstrap secret: %w", err)
+			}
+			if len(protection.SharedSecret) == 0 {
+				return fmt.Errorf("empty bootstrap secret")
+			}
+			protection.UsePBMAC1 = *usePBMAC1
 		}
 		var key crypto.Signer
 		var encryptionKey crypto.PrivateKey
@@ -174,13 +199,12 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			ServerKeyGeneration: *serverKeygen,
 			EncryptionKey:       encryptionKey,
 			POPMethod:           popMethod,
-			UsePBMAC1:           *usePBMAC1,
 			URL:                 *endpoint,
 			Sender:              sender,
 			Recipient:           recipient,
 			Subject:             pkix.Name{CommonName: *commonName},
 			SignerKey:           key,
-			SharedSecret:        secret,
+			Protection:          protection,
 			SenderKID:           []byte(*senderKID),
 		})
 		if err != nil {
@@ -190,18 +214,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		issued = response.Certificate
 		caPubs = response.CAPubs
 	} else {
-		if serverCert == nil {
-			return fmt.Errorf("--server-cert is required for signature-protected enrollment")
-		}
-		cert, err := readCertificate(*signerCertPath)
-		if err != nil {
-			return err
-		}
-		signer, err := readKey(*signerKeyPath)
-		if err != nil {
-			return err
-		}
-		sender = asn1.RawValue{Class: 2, Tag: 4, IsCompound: true, Bytes: cert.RawSubject}
 		if command == "p10cr" {
 			csr, err := os.ReadFile(*csrPath) // #nosec G703 -- The local CLI user explicitly selects the CSR file.
 			if err != nil {

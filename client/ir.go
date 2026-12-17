@@ -8,7 +8,7 @@ import (
 	cmp "github.com/otpki/otpki-pkg/cmp"
 )
 
-// IR performs Initialization Request using PBM or PBMAC1 protection.
+// IR performs Initialization Request using MAC or signature protection.
 func (c *Client) IR(ctx context.Context, req IRRequest) (*IRResponse, error) {
 	if c == nil {
 		return nil, fmt.Errorf("nil client")
@@ -23,6 +23,17 @@ func (c *Client) IR(ctx context.Context, req IRRequest) (*IRResponse, error) {
 	if rnd == nil {
 		rnd = rand.Reader
 	}
+	protection := req.Protection
+	if len(req.SharedSecret) > 0 || req.UsePBMAC1 {
+		if len(protection.SharedSecret) > 0 || protection.UsePBMAC1 || protection.SignerCert != nil || protection.SignerKey != nil {
+			return nil, fmt.Errorf("use Protection or SharedSecret/UsePBMAC1, not both")
+		}
+		protection = Protection{SharedSecret: req.SharedSecret, UsePBMAC1: req.UsePBMAC1}
+	}
+	protect, err := c.protectionFunc(protection, rnd)
+	if err != nil {
+		return nil, err
+	}
 
 	msg, err := BuildIRMessage(req, rnd)
 	if err != nil {
@@ -36,14 +47,9 @@ func (c *Client) IR(ctx context.Context, req IRRequest) (*IRResponse, error) {
 		msg,
 		cmp.BodyTypeIP,
 		"IR",
-		req.SharedSecret,
-		func(msg *cmp.PKIMessage) error {
-			if req.UsePBMAC1 {
-				return ApplyPBMAC1Protection(msg, req.SharedSecret, rnd)
-			}
-			return ApplyPBMProtection(msg, req.SharedSecret, rnd)
-		},
-		nil,
+		protection.SharedSecret,
+		protect,
+		protection.SignerKey,
 		req.encryptionKeys(),
 	)
 	if err != nil {

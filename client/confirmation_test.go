@@ -10,21 +10,24 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/cmp"
 	"github.com/otpki/otpki-pkg/oids"
+	"github.com/otpki/otpki-pkg/pkiutil"
 	"github.com/stretchr/testify/require"
 )
 
 func TestEnrollmentCertificateConfirmation(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name                                       string
-		explicit, grant, pbmac1, expired, wrongKey bool
+		name                                                  string
+		explicit, grant, pbmac1, expired, wrongKey, signature bool
 	}{
 		{name: "implicit granted", grant: true},
 		{name: "implicit declined"},
 		{name: "explicit requested", explicit: true},
 		{name: "explicit PBMAC1", explicit: true, pbmac1: true},
+		{name: "explicit signature", explicit: true, signature: true},
 		{name: "expired deadline", expired: true},
 		{name: "wrong key is rejected", explicit: true, wrongKey: true},
 	} {
@@ -33,6 +36,7 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 			if tt.wrongKey {
 				cert, _ = testIdentity(t)
 			}
+			vendor, vendorKey := testIdentity(t)
 			var calls atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				calls.Add(1)
@@ -40,6 +44,11 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 				require.NoError(t, err)
 				request, _, _, err := cmp.DecodePKIMessage(raw)
 				require.NoError(t, err)
+				if tt.signature {
+					protected, err := cmp.ProtectedPartFromWire(request)
+					require.NoError(t, err)
+					require.NoError(t, pkiutil.VerifySignature(vendor.PublicKey, x509.ECDSAWithSHA256, protected, request.Protection.Bytes))
+				}
 				var response *cmp.PKIMessage
 				if request.Body.Type == cmp.BodyTypeCertConf {
 					content, ok := request.Body.Value.(cmp.CertConfirmContent)
@@ -75,7 +84,11 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 				if tt.pbmac1 {
 					protect = ApplyPBMAC1Protection
 				}
-				require.NoError(t, protect(response, testSecret, nil))
+				if tt.signature {
+					require.NoError(t, ApplySignatureProtection(response, cert, key))
+				} else {
+					require.NoError(t, protect(response, testSecret, nil))
+				}
 				w.Header().Set("Content-Type", "application/pkixcmp")
 				_, _ = w.Write(mustMarshalClientPKIMessage(t, response))
 			}))
@@ -83,7 +96,13 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 			client := New()
 			client.ExplicitConfirmation = tt.explicit
 			name := requestForTest(t).Header.Sender
-			result, err := client.IR(t.Context(), IRRequest{URL: server.URL, Sender: name, Recipient: name, SignerKey: key, SharedSecret: testSecret, UsePBMAC1: tt.pbmac1})
+			request := IRRequest{URL: server.URL, Sender: name, Recipient: name, SignerKey: key, SharedSecret: testSecret, UsePBMAC1: tt.pbmac1}
+			if tt.signature {
+				client.ServerCertificate = cert
+				request.SharedSecret = nil
+				request.Protection = Protection{SignerCert: vendor, SignerKey: vendorKey}
+			}
+			result, err := client.IR(t.Context(), request)
 			if tt.expired {
 				require.ErrorContains(t, err, "deadline")
 				require.Nil(t, result)

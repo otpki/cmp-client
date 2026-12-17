@@ -17,10 +17,11 @@ import (
 	"testing"
 	"time"
 
-	cmpclient "github.com/otpki/cmp-client"
+	cmpclient "github.com/otpki/cmp-client/client"
 	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/cmp"
 	"github.com/otpki/otpki-pkg/oids"
+	"github.com/otpki/otpki-pkg/pkiutil"
 	"github.com/stretchr/testify/require"
 )
 
@@ -38,7 +39,11 @@ func TestCLIInsecureStillRequiresCMPProtection(t *testing.T) {
 	secretPath := filepath.Join(dir, "secret")
 	require.NoError(t, os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600))
 	require.NoError(t, os.WriteFile(secretPath, []byte("fixture-secret"), 0o600))
-	for _, mode := range []string{"PBM", "PBMAC1", "unprotected"} {
+	certPath := filepath.Join(dir, "cert.pem")
+	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0o600))
+	cert, err := x509.ParseCertificate(certDER)
+	require.NoError(t, err)
+	for _, mode := range []string{"PBM", "PBMAC1", "signature", "unprotected"} {
 		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			raw, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
@@ -53,6 +58,11 @@ func TestCLIInsecureStillRequiresCMPProtection(t *testing.T) {
 				})
 			}
 			switch mode {
+			case "signature":
+				protected, err := cmp.ProtectedPartFromWire(req)
+				require.NoError(t, err)
+				require.NoError(t, pkiutil.VerifySignature(cert.PublicKey, x509.ECDSAWithSHA256, protected, req.Protection.Bytes))
+				require.NoError(t, cmpclient.ApplySignatureProtection(resp, cert, key))
 			case "PBMAC1":
 				alg, _, err := req.Header.ParsedProtectionAlg()
 				require.NoError(t, err)
@@ -67,6 +77,12 @@ func TestCLIInsecureStillRequiresCMPProtection(t *testing.T) {
 			_, _ = w.Write(der)
 		}))
 		args := []string{"ir", "--url", server.URL, "--key", keyPath, "--secret-file", secretPath, "--common-name", "device"}
+		if mode == "signature" {
+			args = []string{
+				"ir", "--url", server.URL, "--key", keyPath, "--common-name", "device",
+				"--signer-cert", certPath, "--signer-key", keyPath, "--server-cert", certPath,
+			}
+		}
 		if mode == "PBMAC1" {
 			args = append(args, "--pbmac1")
 		}

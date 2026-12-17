@@ -11,7 +11,7 @@ OTPKI server, generated server APIs, Docker, or private repository credentials.
 
 | Operation | Request protection | Behavior |
 | --- | --- | --- |
-| IR | PasswordBasedMac or PBMAC1 (PBKDF2/HMAC-SHA256) | Signature or decryption POP; one or more requests |
+| IR | PasswordBasedMac, PBMAC1 (PBKDF2/HMAC-SHA256), or certificate signature | Signature or decryption POP; one or more requests |
 | CR | Certificate signature | Signature or decryption POP; one or more requests |
 | KUR | Certificate signature | New-key Signature or decryption POP; one or more requests |
 | P10CR | Certificate signature | Validated PKCS#10 signature |
@@ -72,6 +72,8 @@ when retrying an existing envelope. Envelopes are limited to 64 inner messages.
 
 ## Go API
 
+Import the library as `cmpclient "github.com/otpki/cmp-client/client"`.
+
 ```go
 client := cmpclient.New()
 // For an explicitly configured local test system:
@@ -109,6 +111,11 @@ response, err := cmpclient.New().IR(ctx, cmpclient.IRRequest{
 if err != nil { return err }
 _ = response.Certificate
 ```
+
+For signature-protected IR, omit `SharedSecret` and set
+`Protection: cmpclient.Protection{SignerCert: vendorCert, SignerKey: vendorKey}`.
+Keep `IRRequest.SignerKey` as the new certificate's POP key and pin the server's
+signing certificate with `ServerCertificate`.
 
 For CR/KUR, supply `SignerCert`, `SignerKey`, and `POPSignerKey`, and set the
 client's `ServerCertificate`. P10CR takes `CSRDER` and the message-protection
@@ -162,6 +169,9 @@ cmp-client ir --url https://pki.example/cmp/enroll \
 
 For a local server with an untrusted TLS certificate, append `--insecure`.
 For PBMAC1 enrollment, append `--pbmac1`.
+For vendor-certificate authentication, replace `--secret-file` and `--sender-kid`
+with `--signer-cert vendor.pem --signer-key vendor-key.pem --server-cert cmp-signer.pem`.
+Keep `--key` for the new certificate's key.
 To require explicit certificate confirmation, append `--explicit-confirm`.
 For an environment-provided secret, use `--secret-env CMP_SECRET` instead of
 `--secret-file`. Secrets are never passed as literal CLI arguments or printed.

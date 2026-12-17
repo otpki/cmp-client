@@ -26,7 +26,7 @@ type IRRequestEntry struct {
 	SignerKey  crypto.Signer
 }
 
-// IRRequest represents an Initialization Request (IR) using PBM or PBMAC1 protection.
+// IRRequest represents an Initialization Request (IR).
 type IRRequest struct {
 	// EncryptionKey selects decryption POP instead of signature POP.
 	EncryptionKey crypto.PrivateKey
@@ -48,6 +48,10 @@ type IRRequest struct {
 
 	// Key used for IR POP/signature over the CertRequest.
 	SignerKey crypto.Signer
+
+	// Protection selects message authentication independently of the POP key.
+	// When set, omit SharedSecret and UsePBMAC1 below.
+	Protection Protection
 
 	SharedSecret []byte
 	// UsePBMAC1 selects PBKDF2/HMAC protection instead of legacy PasswordBasedMac.

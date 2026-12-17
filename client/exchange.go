@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"fmt"
+	"io"
 
 	"github.com/otpki/iogo/crypto/x509"
 	"github.com/otpki/otpki-pkg/cmp"
@@ -38,6 +39,22 @@ func (c *Client) exchange(ctx context.Context, endpoint string, msg *cmp.PKIMess
 	if c == nil || msg == nil {
 		return nil, fmt.Errorf("missing client or message")
 	}
+	random := c.Rand
+	if random == nil {
+		random = rand.Reader
+	}
+	protect, err := c.protectionFunc(protection, random)
+	if err != nil {
+		return nil, err
+	}
+	hc := c.HTTPClient
+	if hc == nil {
+		hc = defaultHTTPClient()
+	}
+	return c.sendProtectedMessage(ctx, hc, endpoint, msg, protect)
+}
+
+func (c *Client) protectionFunc(protection Protection, random io.Reader) (protectMessageFunc, error) {
 	password := len(protection.SharedSecret) > 0
 	signature := protection.SignerCert != nil || protection.SignerKey != nil
 	if password == signature {
@@ -49,11 +66,7 @@ func (c *Client) exchange(ctx context.Context, endpoint string, msg *cmp.PKIMess
 	if signature && c.ServerCertificate == nil {
 		return nil, fmt.Errorf("signature exchange requires ServerCertificate")
 	}
-	random := c.Rand
-	if random == nil {
-		random = rand.Reader
-	}
-	protect := func(msg *cmp.PKIMessage) error {
+	return func(msg *cmp.PKIMessage) error {
 		if password {
 			if protection.UsePBMAC1 {
 				return ApplyPBMAC1Protection(msg, protection.SharedSecret, random)
@@ -61,12 +74,7 @@ func (c *Client) exchange(ctx context.Context, endpoint string, msg *cmp.PKIMess
 			return ApplyPBMProtection(msg, protection.SharedSecret, random)
 		}
 		return ApplySignatureProtection(msg, protection.SignerCert, protection.SignerKey)
-	}
-	hc := c.HTTPClient
-	if hc == nil {
-		hc = defaultHTTPClient()
-	}
-	return c.sendProtectedMessage(ctx, hc, endpoint, msg, protect)
+	}, nil
 }
 
 // DirectoryName encodes a subject/issuer as a CMP directoryName GeneralName.

@@ -11,7 +11,7 @@ import (
 	"os"
 	"time"
 
-	cmpclient "github.com/otpki/cmp-client"
+	cmpclient "github.com/otpki/cmp-client/client"
 	"github.com/otpki/otpki-pkg/cmp"
 )
 
