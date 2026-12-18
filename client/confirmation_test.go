@@ -20,14 +20,15 @@ import (
 func TestEnrollmentCertificateConfirmation(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
-		name                                                  string
-		explicit, grant, pbmac1, expired, wrongKey, signature bool
+		name                                                            string
+		explicit, grant, pbmac1, expired, wrongKey, signature, threeGPP bool
 	}{
 		{name: "implicit granted", grant: true},
 		{name: "implicit declined"},
 		{name: "explicit requested", explicit: true},
 		{name: "explicit PBMAC1", explicit: true, pbmac1: true},
 		{name: "explicit signature", explicit: true, signature: true},
+		{name: "3GPP signature", signature: true, threeGPP: true},
 		{name: "expired deadline", expired: true},
 		{name: "wrong key is rejected", explicit: true, wrongKey: true},
 	} {
@@ -49,8 +50,18 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 					require.NoError(t, err)
 					require.NoError(t, pkiutil.VerifySignature(vendor.PublicKey, x509.ECDSAWithSHA256, protected, request.Protection.Bytes))
 				}
+				if tt.threeGPP {
+					implicit, err := cmp.ImplicitConfirmation(request.Header)
+					require.NoError(t, err)
+					require.False(t, implicit)
+				}
 				var response *cmp.PKIMessage
 				if request.Body.Type == cmp.BodyTypeCertConf {
+					if tt.threeGPP {
+						require.Empty(t, request.ExtraCerts)
+					} else if tt.signature {
+						require.NotEmpty(t, request.ExtraCerts)
+					}
 					content, ok := request.Body.Value.(cmp.CertConfirmContent)
 					require.True(t, ok)
 					if tt.wrongKey {
@@ -86,6 +97,9 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 				}
 				if tt.signature {
 					require.NoError(t, ApplySignatureProtection(response, cert, key))
+					if tt.threeGPP && response.Body.Type == cmp.BodyTypePKIConf {
+						response.ExtraCerts = nil
+					}
 				} else {
 					require.NoError(t, protect(response, testSecret, nil))
 				}
@@ -95,6 +109,7 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 			defer server.Close()
 			client := New()
 			client.ExplicitConfirmation = tt.explicit
+			client.ThreeGPP = tt.threeGPP
 			name := requestForTest(t).Header.Sender
 			request := IRRequest{URL: server.URL, Sender: name, Recipient: name, SignerKey: key, SharedSecret: testSecret, UsePBMAC1: tt.pbmac1}
 			if tt.signature {

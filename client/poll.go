@@ -50,7 +50,7 @@ func (c *Client) exchangeEnrollment(
 	if protect == nil {
 		return nil, fmt.Errorf("%s: missing message protector", op)
 	}
-	if !c.ExplicitConfirmation && !hasIndirectPOP(popKeys) {
+	if !c.ExplicitConfirmation && !c.ThreeGPP && !hasIndirectPOP(popKeys) {
 		msg.Header.GeneralInfo = append(msg.Header.GeneralInfo, cmp.InfoTypeAndValue{
 			InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},
 		})
@@ -173,6 +173,9 @@ func (c *Client) sendProtectedMessage(
 		return nil, err
 	}
 
+	if c.ThreeGPP && msg.Body.Type == cmp.BodyTypeCertConf {
+		msg.ExtraCerts = nil
+	}
 	reqDER, err := cmp.MarshalPKIMessage(msg)
 	if err != nil {
 		return nil, fmt.Errorf("marshal PKIMessage: %w", err)

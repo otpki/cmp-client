@@ -36,6 +36,7 @@ explicit confirmation, the client hashes the issued certificates and verifies
 the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmation`
 or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
 deadlines are honored. PKCS#10 responses must use request ID `-1`.
+Set `Client.ThreeGPP` or CLI `--3gpp` for explicit confirmation without `extraCerts`.
 
 Set `ServerKeyGeneration` on IR/CR/KUR to request a server-generated key
 (default CMP v3; set `Version` to 2 for legacy RSA certificate delivery).
