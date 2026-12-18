@@ -30,13 +30,15 @@ establish trust. Password-based enrollment authenticates MAC responses using the
 secret, or requires signature responses when a server certificate is pinned.
 Legacy SHA-1 PBM is not enabled. Set `IRRequest.UsePBMAC1` or
 `Protection.UsePBMAC1` for PBMAC1; legacy PBM remains the default.
+Use `Protection.ExtraCerts` for a signer chain; CLI `--signer-cert` accepts a PEM bundle with the signer first.
 
 Enrollment requests implicit confirmation by default. If the server requires
 explicit confirmation, the client hashes the issued certificates and verifies
 the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmation`
 or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
 deadlines are honored. PKCS#10 responses must use request ID `-1`.
-Set `Client.ThreeGPP` or CLI `--3gpp` for explicit confirmation without `extraCerts`.
+Set `Client.ThreeGPP` or CLI `--3gpp` for 3GPP nonce and confirmation handling.
+Use `OmitSubject` or `--omit-subject` when the requested subject is unknown.
 
 Set `ServerKeyGeneration` on IR/CR/KUR to request a server-generated key
 (default CMP v3; set `Version` to 2 for legacy RSA certificate delivery).

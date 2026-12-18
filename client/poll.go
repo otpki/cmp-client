@@ -50,6 +50,9 @@ func (c *Client) exchangeEnrollment(
 	if protect == nil {
 		return nil, fmt.Errorf("%s: missing message protector", op)
 	}
+	if c.ThreeGPP {
+		msg.Header.RecipNonce = make([]byte, len(msg.Header.SenderNonce))
+	}
 	if !c.ExplicitConfirmation && !c.ThreeGPP && !hasIndirectPOP(popKeys) {
 		msg.Header.GeneralInfo = append(msg.Header.GeneralInfo, cmp.InfoTypeAndValue{
 			InfoType: oids.OidCMPImplicitConfirm, InfoValue: asn1.RawValue{FullBytes: asn1.NullBytes},

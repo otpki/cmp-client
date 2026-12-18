@@ -146,3 +146,28 @@ func TestCLIRevoke(t *testing.T) {
 	require.NoError(t, run(t.Context(), []string{"revoke", "--url", server.URL, "--cert", certPath, "--secret-file", secretPath, "--sender-kid", "actor", "--pbmac1"}, &stdout, &stderr))
 	require.Equal(t, "42: accepted\n", stdout.String())
 }
+
+func TestReadSignerCertificateBundle(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	var bundle []byte
+	var expected [][]byte
+	for i, name := range []string{"signer", "issuer"} {
+		template := &x509.Certificate{SerialNumber: big.NewInt(int64(i + 1)), Subject: pkix.Name{CommonName: name}}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		require.NoError(t, err)
+		expected = append(expected, der)
+		bundle = append(bundle, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})...)
+	}
+	path := filepath.Join(t.TempDir(), "chain.pem")
+	require.NoError(t, os.WriteFile(path, bundle, 0o600))
+	certificates, err := readCertificates(path)
+	require.NoError(t, err)
+	require.Len(t, certificates, len(expected))
+	for i, der := range expected {
+		require.Equal(t, der, certificates[i].Raw)
+	}
+	signer, err := readCertificate(path)
+	require.NoError(t, err)
+	require.Equal(t, expected[0], signer.Raw)
+}

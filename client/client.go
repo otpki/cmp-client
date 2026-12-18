@@ -31,7 +31,7 @@ type Client struct {
 	// ExplicitConfirmation requests the certConf/pkiConf exchange even when the
 	// server allows implicit confirmation. Otherwise implicit confirmation is requested.
 	ExplicitConfirmation bool
-	// ThreeGPP requires explicit confirmation and omits extraCerts from certConf.
+	// ThreeGPP applies 3GPP nonce and certificate confirmation rules.
 	ThreeGPP bool
 }
 
