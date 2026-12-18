@@ -46,6 +46,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	endpoint := flags.String("url", "", "CMP HTTP(S) endpoint")
+	omitSubject := flags.Bool("omit-subject", false, "omit the CRMF subject and sign the sender and public key")
 	commonName := flags.String("common-name", "", "requested subject common name (CRMF operations)")
 	recipientName := flags.String("recipient", "", "recipient common name; defaults to pinned server certificate subject")
 	version := flags.Int("cmp-version", 0, "CMP version 2 or 3; defaults to 3 for server key generation or decryption POP, otherwise 2")
@@ -197,6 +198,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			}
 		}
 		response, err := client.IR(ctx, cmpclient.IRRequest{
+			OmitSubject:         *omitSubject,
 			Version:             *version,
 			ServerKeyGeneration: *serverKeygen,
 			EncryptionKey:       encryptionKey,
@@ -245,6 +247,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				}
 			}
 			request := cmpclient.CRRequest{
+				OmitSubject:         *omitSubject,
 				Version:             *version,
 				ServerKeyGeneration: *serverKeygen,
 				EncryptionKey:       encryptionKey,
