@@ -51,6 +51,9 @@ func TestEnrollmentCertificateConfirmation(t *testing.T) {
 					require.NoError(t, pkiutil.VerifySignature(vendor.PublicKey, x509.ECDSAWithSHA256, protected, request.Protection.Bytes))
 				}
 				if tt.threeGPP {
+					if request.Body.Type != cmp.BodyTypeCertConf {
+						require.Equal(t, make([]byte, len(request.Header.SenderNonce)), request.Header.RecipNonce)
+					}
 					implicit, err := cmp.ImplicitConfirmation(request.Header)
 					require.NoError(t, err)
 					require.False(t, implicit)

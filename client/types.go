@@ -28,6 +28,8 @@ type IRRequestEntry struct {
 
 // IRRequest represents an Initialization Request (IR).
 type IRRequest struct {
+	// OmitSubject signs poposkInput with the authenticated sender instead.
+	OmitSubject bool
 	// EncryptionKey selects decryption POP instead of signature POP.
 	EncryptionKey crypto.PrivateKey
 	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.
@@ -97,6 +99,8 @@ type CRMFRequestEntry struct {
 // CRRequest represents a Certification Request (CR) using signature protection
 // and signature or decryption proof-of-possession.
 type CRRequest struct {
+	// OmitSubject signs poposkInput with the authenticated sender instead.
+	OmitSubject bool
 	// EncryptionKey selects decryption POP instead of signature POP.
 	EncryptionKey crypto.PrivateKey
 	// POPMethod defaults to encrypted-certificate POP when EncryptionKey is set.

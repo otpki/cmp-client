@@ -38,6 +38,9 @@ func buildCertRequest(
 		},
 	}
 
+	if len(subjectDER) == 0 {
+		certReq.CertTemplate.Subject = asn1.RawValue{}
+	}
 	certReqDER, err := asn1.Marshal(certReq)
 	if err != nil {
 		return crmf.CertRequest{}, nil, fmt.Errorf("marshal CertRequest: %w", err)
@@ -100,12 +103,15 @@ func buildIRCertReqMessages(req IRRequest) (crmf.CertReqMessages, error) {
 		}
 		seen[certReqID] = struct{}{}
 
+		if req.OmitSubject {
+			subjectDER = nil
+		}
 		certReq, certReqDER, err := buildCertRequest(subjectDER, spki, certReqID, entry.Extensions)
 		if err != nil {
 			return nil, err
 		}
 
-		popo, err := enrollmentPOP(certReqDER, entry.SignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod)
+		popo, err := enrollmentPOP(certReq, certReqDER, entry.SignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod, req.Sender)
 		if err != nil {
 			return nil, fmt.Errorf("build IR POP for request %d: %w", i, err)
 		}
@@ -196,12 +202,15 @@ func buildCRMFCertReqMessages(req CRRequest, bodyType cmp.PKIBodyType) (crmf.Cer
 		}
 		seen[certReqID] = struct{}{}
 
+		if req.OmitSubject {
+			subjectDER = nil
+		}
 		certReq, certReqDER, err := buildCertRequest(subjectDER, spki, certReqID, entry.Extensions)
 		if err != nil {
 			return nil, err
 		}
 
-		popo, err := enrollmentPOP(certReqDER, entry.POPSignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod)
+		popo, err := enrollmentPOP(certReq, certReqDER, entry.POPSignerKey, req.ServerKeyGeneration, entry.EncryptionKey, entry.POPMethod, req.Sender)
 		if err != nil {
 			return nil, fmt.Errorf("build %s POP for request %d: %w", bodyType, i, err)
 		}
@@ -373,7 +382,20 @@ func enrollmentPublicKey(spki pkiutil.SubjectPublicKeyInfo, signer crypto.Signer
 	return requestPublicKey(spki, signer.Public())
 }
 
-func enrollmentPOP(der []byte, signer crypto.Signer, keygen bool, encryptionKey crypto.PrivateKey, method crmf.SubsequentMessage) (asn1.RawValue, error) {
+func enrollmentPOP(request crmf.CertRequest, der []byte, signer crypto.Signer, keygen bool, encryptionKey crypto.PrivateKey, method crmf.SubsequentMessage, sender asn1.RawValue) (asn1.RawValue, error) {
+	if len(request.CertTemplate.Subject.Bytes) == 0 {
+		if keygen || encryptionKey != nil {
+			return asn1.RawValue{}, fmt.Errorf("omitted subject requires signature POP")
+		}
+		encoded, err := asn1.Marshal(sender)
+		if err != nil {
+			return asn1.RawValue{}, err
+		}
+		return crmf.BuildSignaturePOPWithInput(crmf.POPOSigningKeyInput{
+			AuthInfo:  asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: encoded},
+			PublicKey: request.CertTemplate.PublicKey,
+		}, signer, nil)
+	}
 	if keygen {
 		return asn1.RawValue{}, nil
 	}
