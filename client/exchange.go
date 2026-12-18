@@ -20,6 +20,7 @@ type Protection struct {
 	UsePBMAC1    bool
 	SignerCert   *x509.Certificate
 	SignerKey    crypto.Signer
+	ExtraCerts   []*x509.Certificate
 }
 
 // Exchange protects a caller-built message and verifies the response. It can be
@@ -73,7 +74,7 @@ func (c *Client) protectionFunc(protection Protection, random io.Reader) (protec
 			}
 			return ApplyPBMProtection(msg, protection.SharedSecret, random)
 		}
-		return ApplySignatureProtection(msg, protection.SignerCert, protection.SignerKey)
+		return ApplySignatureProtection(msg, protection.SignerCert, protection.SignerKey, protection.ExtraCerts...)
 	}, nil
 }
 
