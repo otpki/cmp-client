@@ -143,6 +143,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	}
 	signature := command != "ir" || *signerCertPath != "" || *signerKeyPath != ""
 	var cert *x509.Certificate
+	var signerChain []*x509.Certificate
 	var signer crypto.Signer
 	if signature {
 		if *signerCertPath == "" || *signerKeyPath == "" || serverCert == nil {
@@ -151,10 +152,11 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		if command == "ir" && (*secretFile != "" || *secretEnv != "" || *usePBMAC1) {
 			return fmt.Errorf("signature enrollment cannot use a shared secret or --pbmac1")
 		}
-		cert, err = readCertificate(*signerCertPath)
+		signerChain, err = readCertificates(*signerCertPath)
 		if err != nil {
 			return err
 		}
+		cert = signerChain[0]
 		signer, err = readKey(*signerKeyPath)
 		if err != nil {
 			return err
@@ -167,7 +169,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if command == "ir" {
 		var protection cmpclient.Protection
 		if signature {
-			protection = cmpclient.Protection{SignerCert: cert, SignerKey: signer}
+			protection = cmpclient.Protection{SignerCert: cert, SignerKey: signer, ExtraCerts: signerChain[1:]}
 		} else {
 			if (*secretFile == "") == (*secretEnv == "") {
 				return fmt.Errorf("IR requires exactly one of --secret-file and --secret-env")
@@ -226,7 +228,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 			if block, _ := pem.Decode(csr); block != nil {
 				csr = block.Bytes
 			}
-			response, err := client.P10CR(ctx, cmpclient.P10CRRequest{URL: *endpoint, Sender: sender, Recipient: recipient, SignerCert: cert, SignerKey: signer, CSRDER: csr, SenderKID: []byte(*senderKID)})
+			response, err := client.P10CR(ctx, cmpclient.P10CRRequest{URL: *endpoint, Sender: sender, Recipient: recipient, SignerCert: cert, SignerKey: signer, ExtraCerts: signerChain[1:], CSRDER: csr, SenderKID: []byte(*senderKID)})
 			if err != nil {
 				return err
 			}
@@ -257,6 +259,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 				Recipient:           recipient,
 				Subject:             pkix.Name{CommonName: *commonName},
 				SignerCert:          cert,
+				ExtraCerts:          signerChain[1:],
 				SignerKey:           signer,
 				POPSignerKey:        key,
 				SenderKID:           []byte(*senderKID),
@@ -320,18 +323,39 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 }
 
 func readCertificate(path string) (*x509.Certificate, error) {
+	certificates, err := readCertificates(path)
+	if err != nil {
+		return nil, err
+	}
+	return certificates[0], nil
+}
+
+func readCertificates(path string) ([]*x509.Certificate, error) {
 	raw, err := os.ReadFile(path) // #nosec G304,G703 -- The local CLI user explicitly selects the input file.
 	if err != nil {
 		return nil, fmt.Errorf("read certificate: %w", err)
 	}
-	if block, _ := pem.Decode(raw); block != nil {
-		raw = block.Bytes
+	var certificates []*x509.Certificate
+	for {
+		block, rest := pem.Decode(raw)
+		if block == nil {
+			break
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse certificate: %w", err)
+		}
+		certificates = append(certificates, cert)
+		raw = rest
 	}
-	cert, err := x509.ParseCertificate(raw)
-	if err != nil {
-		return nil, fmt.Errorf("parse certificate: %w", err)
+	if len(certificates) == 0 {
+		cert, err := x509.ParseCertificate(raw)
+		if err != nil {
+			return nil, fmt.Errorf("parse certificate: %w", err)
+		}
+		certificates = append(certificates, cert)
 	}
-	return cert, nil
+	return certificates, nil
 }
 
 func readKey(path string) (crypto.Signer, error) {

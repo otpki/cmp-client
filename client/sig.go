@@ -13,7 +13,7 @@ import (
 )
 
 // ApplySignatureProtection signs the ProtectedPart and sets msg.Protection
-func ApplySignatureProtection(msg *cmp.PKIMessage, cert *x509.Certificate, key crypto.Signer) error {
+func ApplySignatureProtection(msg *cmp.PKIMessage, cert *x509.Certificate, key crypto.Signer, extraCerts ...*x509.Certificate) error {
 	if msg == nil {
 		return fmt.Errorf("nil message")
 	}
@@ -41,11 +41,13 @@ func ApplySignatureProtection(msg *cmp.PKIMessage, cert *x509.Certificate, key c
 		return fmt.Errorf("sign protected part: %w", err)
 	}
 
-	// include signer cert (OpenSSL compatibility)
-	msg.ExtraCerts = append(msg.ExtraCerts, cmp.CMPCertificate{
-		Raw:         cert.Raw,
-		Certificate: cert,
-	})
+	certificates := []cmp.CMPCertificate{{Raw: cert.Raw, Certificate: cert}}
+	for _, additional := range extraCerts {
+		if additional != nil {
+			certificates = append(certificates, cmp.CMPCertificate{Raw: additional.Raw, Certificate: additional})
+		}
+	}
+	msg.ExtraCerts = cmp.AppendCertificates(certificates, msg.ExtraCerts...)
 
 	return nil
 }

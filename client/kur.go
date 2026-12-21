@@ -38,7 +38,7 @@ func (c *Client) KUR(ctx context.Context, req KURRequest) (*KURResponse, error) 
 		"KUR",
 		nil,
 		func(msg *cmp.PKIMessage) error {
-			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
+			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey, req.ExtraCerts...)
 		},
 		req.SignerKey,
 		req.encryptionKeys(),

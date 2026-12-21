@@ -30,6 +30,7 @@ establish trust. Password-based enrollment authenticates MAC responses using the
 secret, or requires signature responses when a server certificate is pinned.
 Legacy SHA-1 PBM is not enabled. Set `IRRequest.UsePBMAC1` or
 `Protection.UsePBMAC1` for PBMAC1; legacy PBM remains the default.
+Use `Protection.ExtraCerts` for a signer chain; CLI `--signer-cert` accepts a PEM bundle with the signer first.
 
 Enrollment requests implicit confirmation by default. If the server requires
 explicit confirmation, the client hashes the issued certificates and verifies

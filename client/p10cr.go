@@ -38,7 +38,7 @@ func (c *Client) P10CR(ctx context.Context, req P10CRRequest) (*P10CRResponse, e
 		"P10CR",
 		nil,
 		func(msg *cmp.PKIMessage) error {
-			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
+			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey, req.ExtraCerts...)
 		},
 		nil,
 		nil,

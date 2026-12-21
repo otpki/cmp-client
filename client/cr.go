@@ -38,7 +38,7 @@ func (c *Client) CR(ctx context.Context, req CRRequest) (*CRResponse, error) {
 		"CR",
 		nil,
 		func(msg *cmp.PKIMessage) error {
-			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey)
+			return ApplySignatureProtection(msg, req.SignerCert, req.SignerKey, req.ExtraCerts...)
 		},
 		req.SignerKey,
 		req.encryptionKeys(),
