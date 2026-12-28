@@ -38,6 +38,10 @@ the protected `pkiConf` before returning success. Set `Client.ExplicitConfirmati
 or CLI `--explicit-confirm` to request that exchange directly. Server confirmation
 deadlines are honored. PKCS#10 responses must use request ID `-1`.
 Set `Client.ThreeGPP` or CLI `--3gpp` for 3GPP nonce and confirmation handling.
+
+OTPKI accepts `/.well-known/cmp/p/<alias>` and `/.well-known/cmp/<alias>`
+for the same alias. `/.well-known/cmp` selects the alias named `cmp`.
+Alias policy applies equally to every URL.
 Use `OmitSubject` or `--omit-subject` when the requested subject is unknown.
 
 Set `ServerKeyGeneration` on IR/CR/KUR to request a server-generated key

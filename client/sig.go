@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto"
 	"crypto/rand"
+	"encoding/asn1"
 	"fmt"
 
 	"github.com/otpki/iogo/crypto/x509"
@@ -37,6 +38,11 @@ func ApplySignatureProtection(msg *cmp.PKIMessage, cert *x509.Certificate, key c
 		return err
 	}
 
+	msg.Header.Sender = asn1.RawValue{
+		Class: asn1.ClassContextSpecific, Tag: pkiutil.GeneralNameDirectoryName,
+		IsCompound: true, Bytes: bytes.Clone(cert.RawSubject),
+	}
+	msg.Header.SenderKID = bytes.Clone(cert.SubjectKeyId)
 	if err := cmp.SignProtection(msg, key, alg, hash, rand.Reader); err != nil {
 		return fmt.Errorf("sign protected part: %w", err)
 	}

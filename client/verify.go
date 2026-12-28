@@ -106,7 +106,22 @@ func (c *Client) VerifyResponse(request *cmp.PKIMessage, raw []byte, secret []by
 	if len(h.SenderNonce) < 16 {
 		return nil, fmt.Errorf("CMP response sender nonce too short")
 	}
-	for _, pair := range [][2]asn1.RawValue{{h.Recipient, r.Sender}, {h.Sender, r.Recipient}} {
+	pairs := [][2]asn1.RawValue{{h.Recipient, r.Sender}}
+	switch {
+	case c.ServerCertificate != nil:
+		sender := asn1.RawValue{
+			Class: asn1.ClassContextSpecific, Tag: pkiutil.GeneralNameDirectoryName,
+			IsCompound: true, Bytes: c.ServerCertificate.RawSubject,
+		}
+		pairs = append(pairs, [2]asn1.RawValue{h.Sender, sender})
+	case len(h.SenderKID) > 0:
+		if senderCommonName(h.Sender) != string(h.SenderKID) {
+			return nil, fmt.Errorf("CMP MAC response sender does not match senderKID")
+		}
+	default:
+		pairs = append(pairs, [2]asn1.RawValue{h.Sender, r.Recipient})
+	}
+	for _, pair := range pairs {
 		a, err := asn1.Marshal(pair[0])
 		if err != nil {
 			return nil, err

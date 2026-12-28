@@ -16,6 +16,9 @@ func ApplyPBMAC1Protection(msg *cmp.PKIMessage, secret []byte, random io.Reader)
 	if msg == nil || len(secret) == 0 {
 		return fmt.Errorf("PBMAC1 protection requires a message and shared secret")
 	}
+	if err := setMACSender(msg); err != nil {
+		return err
+	}
 	if random == nil {
 		random = rand.Reader
 	}

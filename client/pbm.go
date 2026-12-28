@@ -2,6 +2,7 @@ package cmpclient
 
 import (
 	"crypto/rand"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"fmt"
 	"io"
@@ -38,6 +39,9 @@ func ApplyPBMProtection(msg *cmp.PKIMessage, secret []byte, random io.Reader) er
 		return fmt.Errorf("empty PBM secret")
 	}
 
+	if err := setMACSender(msg); err != nil {
+		return err
+	}
 	if random == nil {
 		random = rand.Reader
 	}
@@ -95,4 +99,40 @@ func computePBM(secret, data []byte, p cmp.PBMParameter) ([]byte, error) {
 	}
 
 	return cmp.ComputePBM(secret, data, p, false)
+}
+
+// setMACSender keeps the shared-secret identifier in sender and senderKID.
+func setMACSender(msg *cmp.PKIMessage) error {
+	if len(msg.Header.SenderKID) > 0 {
+		if senderCommonName(msg.Header.Sender) == string(msg.Header.SenderKID) {
+			return nil
+		}
+		sender, err := DirectoryName(pkix.Name{CommonName: string(msg.Header.SenderKID)})
+		if err != nil {
+			return err
+		}
+		msg.Header.Sender = sender
+		return nil
+	}
+	msg.Header.SenderKID = []byte(senderCommonName(msg.Header.Sender))
+	return nil
+}
+
+func senderCommonName(sender asn1.RawValue) string {
+	var value asn1.RawValue
+	der, err := asn1.Marshal(sender)
+	if err != nil {
+		return ""
+	}
+	if rest, err := asn1.Unmarshal(der, &value); err != nil || len(rest) != 0 ||
+		value.Class != asn1.ClassContextSpecific || value.Tag != pkiutil.GeneralNameDirectoryName || !value.IsCompound {
+		return ""
+	}
+	var rdns pkix.RDNSequence
+	if rest, err := asn1.Unmarshal(value.Bytes, &rdns); err == nil && len(rest) == 0 {
+		var name pkix.Name
+		name.FillFromRDNSequence(&rdns)
+		return name.CommonName
+	}
+	return ""
 }
